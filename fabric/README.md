@@ -1397,6 +1397,9 @@ and the per-run check/proof counts are in the measured summary below.
 
 ## Measured summary
 
+The committed, machine-generated snapshot of these rows is in
+[`../docs/results.md`](../docs/results.md).
+
 | Check | Result |
 | --- | --- |
 | Generator unit tests | 112/112 `unittest` pass |

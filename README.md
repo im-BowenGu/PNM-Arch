@@ -430,6 +430,7 @@ calculated from simulated cycles and routed Fmax.
 | [docs/board-hx8k.md](docs/board-hx8k.md) | Bringing a routed image to a physical HX8K board (procedure only; no board measurement) |
 | [docs/roadmap.md](docs/roadmap.md) | Phased roadmap: milestones, proof, allowed claims |
 | [scripts/verifabric_report.py](scripts/verifabric_report.py) | Verification matrix; writes `reports/report.json` and `reports/report.md` |
+| [docs/results.md](docs/results.md) | Committed snapshot of the full verification matrix |
 | [docs/pnm.md](docs/pnm.md) | background chassis documentation: architecture study, RTL, harness, boards, real weights |
 | [paper/submission/arxiv/](paper/submission/arxiv/) | paper abstract + self-contained arXiv source (background chassis) |
 
