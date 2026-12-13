@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use this repository, please cite it as below."
+title: "VeriFabric: a soft reconfigurable compute fabric in Verilog"
+type: software
+authors:
+  - family-names: Gu
+    given-names: Bowen
+repository-code: "https://github.com/im-BowenGu/PNM-Arch"
+url: "https://github.com/im-BowenGu/PNM-Arch"
+abstract: >-
+  VeriFabric is a small, free and open-source soft reconfigurable compute
+  fabric described in plain Verilog. It contains an OpenTile compute overlay
+  with runtime configuration images and a local memory/streaming interface,
+  and a separately hand-mapped LUT4+FF fabric used as a programmable-substrate
+  demonstration. The repository includes self-checking simulation benches,
+  Yosys mapping scripts, and nextpnr place-and-route scripts for an iCE40
+  HX8K target. Reported numbers are simulation and tool estimates, not
+  silicon, board-power, thermal, or system-throughput measurements.
+keywords:
+  - reconfigurable computing
+  - FPGA
+  - Verilog
+  - soft fabric
+  - LUT
+  - open hardware
+license: AGPL-3.0-or-later

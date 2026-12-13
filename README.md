@@ -1,5 +1,8 @@
 # VeriFabric
 
+[![verify](https://github.com/im-BowenGu/PNM-Arch/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/im-BowenGu/PNM-Arch/actions/workflows/verify.yml)
+[![license: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
+
 > An efficient, scalable, reprogrammable, reusable compute fabric in Verilog.
 
 VeriFabric is a small, FOSS **soft reconfigurable compute fabric** described
@@ -431,6 +434,7 @@ calculated from simulated cycles and routed Fmax.
 | [docs/roadmap.md](docs/roadmap.md) | Phased roadmap: milestones, proof, allowed claims |
 | [scripts/verifabric_report.py](scripts/verifabric_report.py) | Verification matrix; writes `reports/report.json` and `reports/report.md` |
 | [docs/results.md](docs/results.md) | Committed snapshot of the full verification matrix |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Toolchain, checks, claims policy, and license scope for contributors |
 | [docs/pnm.md](docs/pnm.md) | background chassis documentation: architecture study, RTL, harness, boards, real weights |
 | [paper/submission/arxiv/](paper/submission/arxiv/) | paper abstract + self-contained arXiv source (background chassis) |
 
