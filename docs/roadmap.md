@@ -11,6 +11,9 @@ in the artifacts that already exist in this repo.
   overlay in Verilog.
 - **OpenTile** — the tile IP / family. The current measured example
   configuration is `ternary_matvec_tile` (BitNet b1.58-style ternary matvec).
+- **FORSS** — the system-level adaptation of PNM to FPGA nodes, specified in
+  [forss/README.md](forss/README.md). It is not a VeriFabric result and does
+  not change the measured phases below.
 
 ## Honesty notes (non-negotiable)
 

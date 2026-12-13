@@ -15,7 +15,9 @@ abstract: >-
   demonstration. The repository includes self-checking simulation benches,
   Yosys mapping scripts, and nextpnr place-and-route scripts for an iCE40
   HX8K target. Reported numbers are simulation and tool estimates, not
-  silicon, board-power, thermal, or system-throughput measurements.
+  silicon, board-power, thermal, or system-throughput measurements. The
+  documentation also specifies FORSS, an FPGA adaptation of the PNM spatial
+  chassis; that specification contains no measured FORSS results.
 keywords:
   - reconfigurable computing
   - FPGA

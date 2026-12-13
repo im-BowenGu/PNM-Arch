@@ -6,7 +6,7 @@ credentials, customer data, and internal context.
 
 ## What is here
 
-VeriFabric has two related tracks:
+VeriFabric has two measured tracks and one system-level adaptation:
 
 - **OpenTile compute overlay** (`implementations/profiles/`, `HDL/`) —
   parameterized compute tiles with runtime configuration images and a local
@@ -14,6 +14,8 @@ VeriFabric has two related tracks:
 - **LUT-level fabric** (`fabric/`) — a hand-mapped LUT4+FF fabric used as a
   programmable-substrate demonstration, with checked-in adder images, a
   counter, and a small FSM.
+- **FORSS** (`docs/forss/`) — the FPGA adaptation of the PNM spatial chassis:
+  a specification, not a measured VeriFabric result.
 
 The LUT fabric is not a general Verilog-to-bitstream toolchain, a vendor
 bitstream format, or a commercial FPGA architecture. Keep changes scoped to

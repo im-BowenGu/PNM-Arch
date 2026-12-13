@@ -5,7 +5,7 @@ For measured numbers and per-phase evidence, see
 [roadmap.md](roadmap.md); for the generated check matrix, see
 `reports/report.md` after `make verify`.
 
-## One umbrella, two tracks
+## One umbrella, two measured tracks, one adaptation
 
 VeriFabric is a soft reconfigurable compute fabric written in plain Verilog.
 It currently has two separately measured tracks that share a repository and a
@@ -23,6 +23,16 @@ routing, configuration, timing) at a small, inspectable scale.
 They are **not** two views of one bitstream. Nothing in this repository maps an
 OpenTile design onto the LUT fabric, and nothing maps arbitrary Verilog to
 either one.
+
+## The FORSS adaptation
+
+[FORSS](forss/README.md) is a separate system-level specification: it adapts
+the PNM spatial chassis from fixed-function MAC ASICs to FPGA nodes whose
+personalities are scheduled and measured. FORSS does not change the measured
+VeriFabric tracks above, and none of its numbers are VeriFabric results. It
+reuses the fabric wire format, coordinate routing, ahead-of-time compiler, and
+co-simulation harness; the OpenTile and LUT-fabric artifacts are its
+compute-element evidence.
 
 ## Layers
 

@@ -12,25 +12,30 @@
 # metric in those files is labelled simulation, yosys-mapping, nextpnr-route,
 # or calculated; see scripts/verifabric_report.py.  scripts/snapshot_report.py
 # renders the committed snapshot docs/results.md from a full report.
+# Every target first runs scripts/check_docs_links.py over README.md and docs/.
 
 SHELL := bash
 PYTHON ?= python3
 REPORT := $(PYTHON) scripts/verifabric_report.py
 CHECK := $(PYTHON) scripts/check_report.py
+DOCS_CHECK := $(PYTHON) scripts/check_docs_links.py
 
-.PHONY: verify report verify-fabric verify-full report-full clean
+.PHONY: verify report verify-fabric verify-full report-full docs-check clean
 
-verify report:
+docs-check:
+	$(DOCS_CHECK)
+
+verify report: docs-check
 	$(REPORT) --fast
 	$(CHECK)
 
 # Fast matrix plus the cheap OpenTile config mapping; no place-and-route.
 # This is the target the Nix `verify-fabric` package and CI run.
-verify-fabric:
+verify-fabric: docs-check
 	$(REPORT) --fast --cheap-mapping
 	$(CHECK)
 
-verify-full report-full:
+verify-full report-full: docs-check
 	$(REPORT) --full
 	$(CHECK)
 

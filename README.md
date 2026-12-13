@@ -5,6 +5,11 @@
 
 > An efficient, scalable, reprogrammable, reusable compute fabric in Verilog.
 
+> **FORSS is in progress.** The FPGA adaptation of the PNM spatial architecture
+> is specified in [docs/forss/](docs/forss/README.md). The measured
+> VeriFabric/OpenTile artifact below remains the compute-element evidence; PNM
+> remains the background chassis.
+
 VeriFabric is a small, FOSS **soft reconfigurable compute fabric** described
 in plain Verilog. It has two related front doors:
 
@@ -427,6 +432,7 @@ calculated from simulated cycles and routed Fmax.
 
 | | |
 |---|---|
+| [docs/forss/](docs/forss/README.md) | FORSS: free, open, reprogrammable, scalable supercomputing on FPGA nodes (specification) |
 | [implementations/profiles/README.md](implementations/profiles/README.md) | OpenTile profile: memory map, handshake, verification commands |
 | [implementations/profiles/pnr_ice40.md](implementations/profiles/pnr_ice40.md) | Measured iCE40 HX8K route: utilization, Fmax, derived latency |
 | [docs/architecture.md](docs/architecture.md) | How the OpenTile overlay and the LUT-level fabric fit together, and what is not claimed |
