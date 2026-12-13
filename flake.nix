@@ -1,5 +1,5 @@
 {
-  description = "PNM paper environment: LaTeX/pandoc paper pipeline, Verilog simulation (iverilog/verilator), Go co-sim harness, C/Rust firmware toolchains, LibrePCB board design";
+  description = "VeriFabric: a FOSS soft reconfigurable compute fabric in Verilog (open-tile RTL, simulation, iCE40 synthesis/PnR). Also carries the PNM paper pipeline, Go co-sim harness, firmware toolchains, and LibrePCB board design as background.";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
 
