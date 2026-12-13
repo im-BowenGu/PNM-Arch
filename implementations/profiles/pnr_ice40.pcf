@@ -1,0 +1,10 @@
+# iCE40 HX8K target for the 16x8 ternary_matvec_tile profile.
+#
+# The tile is a resource/timing artifact, not a board design, so board-specific
+# pin assignment is intentionally left out.  nextpnr is run with
+# --pcf-allow-unconstrained and places every top-level port automatically.
+# Add set_io lines here when targeting a real board.
+#
+# Constrain the single clock domain.  nextpnr reports the achieved Fmax for
+# this net; pnr_ice40.sh also passes --freq as a redundant target.
+set_frequency clk 50

@@ -1,0 +1,15 @@
+{
+  "N": 8,
+  "EFF": 4,
+  "op": "ternary",
+  "cas": 1,
+  "prefetch": 8,
+  "weights": {
+    "mode": "pattern",
+    "pattern": "mixed"
+  },
+  "hidden": {
+    "mode": "pattern",
+    "pattern": "bench"
+  }
+}

@@ -10,6 +10,7 @@
 //	go run ./cmd/pnmt smoke              # critical path only (~30s)
 //	go run ./cmd/pnmt hdl                # all HDL testbenches
 //	go run ./cmd/pnmt hdl-core           # core compute units only
+//	go run ./cmd/pnmt hdl-profiles       # integration profiles (BitNet tile)
 //	go run ./cmd/pnmt hdl-fabric         # fabric/routing only
 //	go run ./cmd/pnmt hdl-phy            # memory/PHY only
 //	go run ./cmd/pnmt go                 # Go unit tests
@@ -173,14 +174,16 @@ func (r *runner) skipTest(cat, name, reason string) {
 	})
 }
 
-func (r *runner) compileAndRun(cat, name, dir string, srcFiles []string, bin, desc string) {
+func (r *runner) compileAndRun(cat, name, dir string, srcFiles []string, bin, desc string, extra ...string) {
 	if r.t.iverilog == "" || r.t.vvp == "" {
 		r.skipTest(cat, name, "iverilog/vvp not found")
 		return
 	}
 	r.runTest(cat, name, func() (string, int) {
 		// Compile
-		args := append([]string{"-g2005", "-o", bin}, srcFiles...)
+		args := append([]string{"-g2005"}, extra...)
+		args = append(args, "-o", bin)
+		args = append(args, srcFiles...)
 		out, code := r.run(r.t.iverilog, dir, args...)
 		if code != 0 {
 			return out, code
@@ -264,6 +267,92 @@ func (r *runner) hdlCore() {
 		bin := filepath.Join("/tmp", "tb_"+c.name+ext)
 		r.compileAndRun(cat, c.name, h, c.src, bin, c.name)
 	}
+}
+
+// hdlProfiles runs the integration profiles under implementations/profiles/.
+// They are board-like tops, not core units, so they stay out of hdlCore; the
+// sources are absolute because the runner's working directory is HDL/.
+func (r *runner) hdlProfiles() {
+	cat := "hdl/profiles"
+	h := pnm.SiblingRepo("HDL")
+	impl := pnm.SiblingRepo("implementations")
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+
+	tile := []string{
+		filepath.Join(impl, "profiles", "tb_ternary_matvec_tile.v"),
+		filepath.Join(impl, "profiles", "ternary_matvec_tile.v"),
+		"core/node.v", "core/node_mem.v", "core/arith_unit.v", "clk_gate.v",
+	}
+
+	inc := filepath.Join(h, "core") // node.v includes bf16_fp.vh
+
+	r.compileAndRun(cat, "ternary_matvec_tile", h, tile,
+		filepath.Join("/tmp", "tb_ternary_matvec_tile"+ext), "ternary_matvec_tile",
+		"-I", inc)
+
+	// The shipped 16x8 tile, not only the small smoke configuration.
+	r.compileAndRun(cat, "ternary_matvec_tile_16x8", h, tile,
+		filepath.Join("/tmp", "tb_ternary_matvec_tile_16x8"+ext), "ternary_matvec_tile_16x8",
+		"-I", inc,
+		"-P", "tb_ternary_matvec_tile.N=16", "-P", "tb_ternary_matvec_tile.EFF=8")
+
+	// The block-RAM memory variant must match the behavioural path cycle for
+	// cycle; this is the memory the iCE40 place-and-route target maps.
+	tileBram := append(append([]string{}, tile...), "core/node_mem_bram.v")
+	r.compileAndRun(cat, "ternary_matvec_tile_bram", h, tileBram,
+		filepath.Join("/tmp", "tb_ternary_matvec_tile_bram"+ext), "ternary_matvec_tile_bram",
+		"-I", inc,
+		"-P", "tb_ternary_matvec_tile.N=16", "-P", "tb_ternary_matvec_tile.EFF=8",
+		"-P", "tb_ternary_matvec_tile.MEM_STYLE=1")
+
+	// Runtime op select: the same synthesized tile runs the binary-presence
+	// op and, in the combined test, both ops with one weight image and a
+	// cfg_op change at runtime.
+	r.compileAndRun(cat, "ternary_matvec_tile_binpres", h, tile,
+		filepath.Join("/tmp", "tb_ternary_matvec_tile_binpres"+ext), "ternary_matvec_tile_binpres",
+		"-I", inc,
+		"-P", "tb_ternary_matvec_tile.N=16", "-P", "tb_ternary_matvec_tile.EFF=8",
+		"-P", "tb_ternary_matvec_tile.MODE=1")
+
+	r.compileAndRun(cat, "ternary_matvec_tile_multimode", h, tile,
+		filepath.Join("/tmp", "tb_ternary_matvec_tile_multimode"+ext), "ternary_matvec_tile_multimode",
+		"-I", inc,
+		"-P", "tb_ternary_matvec_tile.N=16", "-P", "tb_ternary_matvec_tile.EFF=8",
+		"-P", "tb_ternary_matvec_tile.MODE=2")
+
+	// Memory-image reconfiguration: the op is reprogrammed by writing the
+	// reserved config address through the host write port, not by cfg_op.
+	r.compileAndRun(cat, "ternary_matvec_tile_memimage", h, tile,
+		filepath.Join("/tmp", "tb_ternary_matvec_tile_memimage"+ext), "ternary_matvec_tile_memimage",
+		"-I", inc,
+		"-P", "tb_ternary_matvec_tile.N=16", "-P", "tb_ternary_matvec_tile.EFF=8",
+		"-P", "tb_ternary_matvec_tile.MODE=3")
+
+	// P3 column-parallel composition: TILES tiles share one broadcast start
+	// and hidden vector; each has a distinct down slice and per-tile config.
+	array := []string{
+		filepath.Join(impl, "profiles", "tb_open_tile_array.v"),
+		filepath.Join(impl, "profiles", "open_tile_array.v"),
+		filepath.Join(impl, "profiles", "ternary_matvec_tile.v"),
+		"core/node.v", "core/node_mem.v", "core/arith_unit.v", "clk_gate.v",
+	}
+
+	// Default 2-tile 4x2 smoke; the measured parallel cycle count is 105,
+	// equal to the single tile's count (tiles run concurrently).
+	r.compileAndRun(cat, "open_tile_array", h, array,
+		filepath.Join("/tmp", "tb_open_tile_array"+ext), "open_tile_array",
+		"-I", inc,
+		"-P", "tb_open_tile_array.EXPECTED_CYCLES=105")
+
+	// Two-tile 16x8: the PnR scale point (1491 cycles, same as one tile).
+	r.compileAndRun(cat, "open_tile_array_16x8", h, array,
+		filepath.Join("/tmp", "tb_open_tile_array_16x8"+ext), "open_tile_array_16x8",
+		"-I", inc,
+		"-P", "tb_open_tile_array.N=16", "-P", "tb_open_tile_array.EFF=8",
+		"-P", "tb_open_tile_array.EXPECTED_CYCLES=1491")
 }
 
 func (r *runner) hdlFabric() {
@@ -674,6 +763,8 @@ func main() {
 	case "smoke":
 		r.printCategory("HDL Core (critical)")
 		r.hdlCore()
+		r.printCategory("HDL Integration Profiles")
+		r.hdlProfiles()
 		r.printCategory("Go Unit Tests")
 		r.goTests()
 		r.printCategory("C Firmware")
@@ -682,6 +773,8 @@ func main() {
 	case "hdl":
 		r.printCategory("HDL Core Compute Units")
 		r.hdlCore()
+		r.printCategory("HDL Integration Profiles")
+		r.hdlProfiles()
 		r.printCategory("HDL Fabric/Routing")
 		r.hdlFabric()
 		r.printCategory("HDL Memory/PHY")
@@ -690,6 +783,10 @@ func main() {
 	case "hdl-core":
 		r.printCategory("HDL Core Compute Units")
 		r.hdlCore()
+
+	case "hdl-profiles":
+		r.printCategory("HDL Integration Profiles")
+		r.hdlProfiles()
 
 	case "hdl-fabric":
 		r.printCategory("HDL Fabric/Routing")
@@ -726,6 +823,8 @@ func main() {
 	case "full":
 		r.printCategory("HDL Core Compute Units")
 		r.hdlCore()
+		r.printCategory("HDL Integration Profiles")
+		r.hdlProfiles()
 		r.printCategory("HDL Fabric/Routing")
 		r.hdlFabric()
 		r.printCategory("HDL Memory/PHY")

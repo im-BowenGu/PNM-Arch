@@ -7,18 +7,33 @@
 # no timing closure; it only demonstrates that the RTL elaborates and
 # synthesizes. Requires yosys on PATH (provided by `nix develop`).
 #
+# Optional: set PNM_SYNTH_MEM_GB=N to cap yosys address space (e.g. 8).
 # Run from the repo root; exits non-zero on any yosys error.
 set -euo pipefail
 cd "$(dirname "$0")"
 HDL=HDL
 FAIL=0
 
+run_yosys() {
+    if [ -n "${PNM_SYNTH_MEM_GB:-}" ]; then
+        local lim_bytes=$((PNM_SYNTH_MEM_GB * 1024 * 1024 * 1024))
+        if command -v prlimit >/dev/null 2>&1; then
+            prlimit --as="$lim_bytes" -- yosys "$@"
+        else
+            local lim_kb=$((PNM_SYNTH_MEM_GB * 1024 * 1024))
+            (ulimit -v "$lim_kb"; exec yosys "$@")
+        fi
+    else
+        yosys "$@"
+    fi
+}
+
 run_synth() {
     local top="$1"; shift
     printf "  %-46s" "$top"
     local log
     log=$(mktemp)
-    if yosys -p "read_verilog -I $HDL $*; hierarchy -check -top $top; synth -top $top; stat; ltp -noff" >"$log" 2>&1; then
+    if run_yosys -p "read_verilog -I $HDL $*; hierarchy -check -top $top; synth -top $top; stat; ltp -noff" >"$log" 2>&1; then
         local cells depth
         cells=$(grep -oE 'Number of cells:[[:space:]]+[0-9]+' "$log" | tail -1 | grep -oE '[0-9]+$' || true)
         depth=$(grep -oiE 'longest topological path[^0-9]*[0-9]+' "$log" | tail -1 | grep -oE '[0-9]+$' || true)
@@ -40,6 +55,7 @@ run_synth xy_turn        "$HDL/xy_turn.v $HDL/flit_gate.v"
 run_synth node_eject     "$HDL/node_eject.v $HDL/flit_gate.v"
 run_synth doorbell       "$HDL/core/doorbell.v $HDL/core/crc16.v"
 run_synth bf16_fma       "$HDL/core/arith_unit.v $HDL/core/bf16_fma.v $HDL/core/fma_core.v"
+run_synth ternary_matvec_tile "implementations/profiles/ternary_matvec_tile.v $HDL/core/node.v $HDL/core/node_mem.v $HDL/core/arith_unit.v $HDL/core/bf16_fma.v $HDL/core/fma_core.v $HDL/clk_gate.v"
 run_synth pnm_host_bridge "$HDL/pnm_host_bridge.v"
 
 exit $FAIL
