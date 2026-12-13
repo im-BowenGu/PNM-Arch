@@ -20,6 +20,8 @@ Neither is a general LUT-level FPGA clone or a full Verilog-to-bitstream
 toolchain. The OpenTile overlay is the primary compute artifact; the LUT-level
 MVP is a separate, deliberately small architecture demo. There is no custom
 synthesis/map/PnR/bitgen flow for arbitrary Verilog.
+[docs/architecture.md](docs/architecture.md) explains how the two tracks relate
+and where the boundaries are.
 
 ## Two fabrics at a glance
 
@@ -417,9 +419,10 @@ calculated from simulated cycles and routed Fmax.
 |---|---|
 | [implementations/profiles/README.md](implementations/profiles/README.md) | OpenTile profile: memory map, handshake, verification commands |
 | [implementations/profiles/pnr_ice40.md](implementations/profiles/pnr_ice40.md) | Measured iCE40 HX8K route: utilization, Fmax, derived latency |
+| [docs/architecture.md](docs/architecture.md) | How the OpenTile overlay and the LUT-level fabric fit together, and what is not claimed |
 | [docs/roadmap.md](docs/roadmap.md) | Phased roadmap: milestones, proof, allowed claims |
 | [scripts/verifabric_report.py](scripts/verifabric_report.py) | Verification matrix; writes `reports/report.json` and `reports/report.md` |
-| [docs/pnm.md](docs/pnm.md) | detailed architecture, RTL, harness, commands, boards, real weights |
+| [docs/pnm.md](docs/pnm.md) | background chassis documentation: architecture study, RTL, harness, boards, real weights |
 | [paper/submission/arxiv/](paper/submission/arxiv/) | paper abstract + self-contained arXiv source (background chassis) |
 
 ## License

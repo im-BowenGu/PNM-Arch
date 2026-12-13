@@ -175,6 +175,7 @@ if [ "$SELF_CHECK" = 1 ]; then
         "$ROOT/implementations/build_asm.py" \
         "$ROOT/synth.sh" "$ROOT/download_model.sh" \
         "$ROOT/Makefile" "$ROOT/scripts/verifabric_report.py" \
+        "$ROOT/docs/architecture.md" \
         "$ROOT/.github/workflows/verify.yml"; do
         [ -e "$f" ] || fail_sc "missing path: $f"
     done
