@@ -335,6 +335,33 @@ toolchain.
 **Not claimed:** Production silicon, tapeout-ready signoff, or any claim that
   violates the honesty notes above.
 
+**Status (P5 evidence tooling in this checkout):**
+- `make verify` (alias `make report`) runs
+  `scripts/verifabric_report.py --fast`: the structural self-check, both
+  generator unit-test suites (12 + 89 cases), `cd sim && go run ./cmd/pnmt
+  hdl-profiles` (8/8), and the fast fabric/tile demos. It writes
+  `reports/report.json` and `reports/report.md` and exits non-zero when a
+  required check fails.
+- `make verify-full` (alias `make report-full`) adds the Yosys mapping scripts
+  (`fabric/synth_fabric.sh`, `tile_cfg_report.sh`, `tile_array_report.sh`) and
+  the nextpnr/icepack place-and-route scripts (`fabric/pnr_fabric.sh`,
+  `pnr_ice40.sh`, `pnr_array_ice40.sh`) under `PNM_SYNTH_MEM_GB=8`.
+- Every row records its command, working directory, exit status, duration,
+  parsed metrics, and a short raw-output tail on failure. Metrics are labelled
+  `simulation`, `yosys-mapping`, `nextpnr-route`, or `calculated`; a successful
+  command with unparsable output keeps its status and tail instead of inventing
+  numbers.
+- `make verify-fabric` adds the cheap `tile_cfg_report.sh` Yosys mapping to the
+  fast matrix under the same 8 GiB cap; it still needs no place-and-route.
+- CI: `.github/workflows/verify.yml` builds `.#verify-fabric`, which runs `make
+  verify-fabric` (deliberately without nextpnr/icestorm by omitting those
+  inputs) and uploads `reports/`. `reproduce.sh --self-check` lists the new
+  Makefile, report script, and workflow paths.
+- Still not covered: board/silicon/power/thermal measurement, ABC-optimised
+  mapping, multi-clock timing, and deterministic bitstream comparison (nextpnr
+  placement varies between runs). The 8x8 sparse image is a measured fit
+  failure on HX8K, not a routed result.
+
 ### LUT-level fabric MVP (separate architecture demo, measured)
 
 This is a deliberately small LUT-level soft-FPGA fabric, parallel to the
@@ -741,7 +768,7 @@ throughput result beyond one state update per clock.
 - The larger PNM chassis remains background/motivation material with projected
   system numbers in `paper/` and `docs/pnm.md`.
 
-## Current status (P0 complete; P1-P4 runtime-config/scale/programming evidence added)
+## Current status (P0 complete; P1-P5 runtime-config/scale/programming/evidence added)
 
 - A separate LUT-level fabric MVP lives in [`fabric/`](../fabric/README.md): a
   2x2 (default), 4x4, 8x4, and 8x8 LUT4+FF fabric with feed-forward input
@@ -757,3 +784,7 @@ throughput result beyond one state update per clock.
   fully-connected crossbar is an experimental, non-PnR-clean mode. It is an
   architecture demo, not the OpenTile overlay and not a general FPGA toolchain;
   see the LUT-level fabric milestone above for measured numbers and caveats.
+- `make verify` regenerates `reports/report.{json,md}` from the fast matrix and
+  `make verify-full` adds Yosys mapping plus nextpnr/icepack routes under an
+  8 GiB cap. CI runs the fast matrix through `nix build .#verify-fabric`; see
+  the P5 status block above for coverage and explicit gaps.

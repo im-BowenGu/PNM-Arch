@@ -155,6 +155,31 @@ EOF
               cp paper/submission/paper.docx $out/ 2>/dev/null || true
             '';
           };
+
+          # Fast evidence package: `make verify-fabric` (the fast matrix plus
+          # the cheap Yosys config mapping).  It deliberately omits
+          # nextpnr/icestorm so the fast job does not need place-and-route;
+          # `nix build` emits reports/report.{json,md}.
+          verify-fabric = pkgs.stdenv.mkDerivation {
+            pname = "verifabric-verify-fabric";
+            version = "1.0";
+            src = self;
+
+            nativeBuildInputs = with pkgs; [ python3 iverilog go gnumake gcc yosys ];
+
+            buildPhase = ''
+              export HOME=$TMPDIR
+              export GOCACHE=$TMPDIR/go-cache
+              export GOTOOLCHAIN=local
+              chmod -R u+w .
+              make verify-fabric
+            '';
+
+            installPhase = ''
+              mkdir -p $out
+              cp -r reports $out/
+            '';
+          };
         });
     };
 }

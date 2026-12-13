@@ -369,6 +369,36 @@ Real checkpoint weights are optional: `./download_model.sh` fetches the gated
 Gemma-4-26B-A4B checkpoint, and `reproduce.sh --real-weights` runs the
 real-slice checks. Nothing in the default suite needs it.
 
+## Verify / reproduce
+
+`make verify` runs the fast evidence matrix: `reproduce.sh --self-check`, both
+generator unit-test suites, the OpenTile profile simulations, and the fast
+fabric/tile demos. It writes `reports/report.json` and `reports/report.md` and
+fails when any required check fails. `make report` is an alias.
+
+```bash
+make verify          # fast: simulation + unit tests + demos (a few minutes)
+make verify-fabric   # fast + cheap Yosys config mapping (CI target)
+make verify-full     # also full Yosys mapping and nextpnr/icepack PnR
+make clean           # remove reports/
+```
+
+`make verify-fabric` adds the `tile_cfg_report.sh` mapping delta under the 8 GiB
+cap but still needs no place-and-route. `make verify-full` sets
+`PNM_SYNTH_MEM_GB=8` and needs `yosys`, `nextpnr-ice40`, and `icepack`; the PnR
+scripts fall back to `nix shell nixpkgs#nextpnr nixpkgs#icestorm` when the
+latter two are not on `PATH`. CI builds `.#verify-fabric` in
+[.github/workflows/verify.yml](.github/workflows/verify.yml), which runs `make
+verify-fabric`, and uploads the report artifact.
+
+Each report row records the exact command, working directory, exit status,
+duration, parsed metrics, and a short raw-output tail on failure. Metrics are
+labelled `simulation`, `yosys-mapping`, `nextpnr-route`, or `calculated`; the
+report's "claims / not claimed" section states the boundary. In particular, no
+Fmax was measured on a board, Yosys rows are pre-place-and-route proxies without
+ABC, nextpnr values are routed estimates for one clock domain, and latency is
+calculated from simulated cycles and routed Fmax.
+
 ## Documentation
 
 | | |
@@ -376,6 +406,7 @@ real-slice checks. Nothing in the default suite needs it.
 | [implementations/profiles/README.md](implementations/profiles/README.md) | OpenTile profile: memory map, handshake, verification commands |
 | [implementations/profiles/pnr_ice40.md](implementations/profiles/pnr_ice40.md) | Measured iCE40 HX8K route: utilization, Fmax, derived latency |
 | [docs/roadmap.md](docs/roadmap.md) | Phased roadmap: milestones, proof, allowed claims |
+| [scripts/verifabric_report.py](scripts/verifabric_report.py) | Verification matrix; writes `reports/report.json` and `reports/report.md` |
 | [docs/pnm.md](docs/pnm.md) | detailed architecture, RTL, harness, commands, boards, real weights |
 | [paper/submission/arxiv/](paper/submission/arxiv/) | paper abstract + self-contained arXiv source (background chassis) |
 
