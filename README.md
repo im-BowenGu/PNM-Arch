@@ -420,6 +420,7 @@ calculated from simulated cycles and routed Fmax.
 | [implementations/profiles/README.md](implementations/profiles/README.md) | OpenTile profile: memory map, handshake, verification commands |
 | [implementations/profiles/pnr_ice40.md](implementations/profiles/pnr_ice40.md) | Measured iCE40 HX8K route: utilization, Fmax, derived latency |
 | [docs/architecture.md](docs/architecture.md) | How the OpenTile overlay and the LUT-level fabric fit together, and what is not claimed |
+| [docs/board-hx8k.md](docs/board-hx8k.md) | Bringing a routed image to a physical HX8K board (procedure only; no board measurement) |
 | [docs/roadmap.md](docs/roadmap.md) | Phased roadmap: milestones, proof, allowed claims |
 | [scripts/verifabric_report.py](scripts/verifabric_report.py) | Verification matrix; writes `reports/report.json` and `reports/report.md` |
 | [docs/pnm.md](docs/pnm.md) | background chassis documentation: architecture study, RTL, harness, boards, real weights |
