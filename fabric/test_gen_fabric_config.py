@@ -33,6 +33,9 @@ SPEC4_SPARSE_PIPE_PATH = HERE / "specs" / "adder4_4x4_sparse_pipe.json"
 SPEC8_8X4_SPARSE_PIPE_PATH = HERE / "specs" / "adder8_8x4_sparse_pipe.json"
 SPEC4_REGFB_COUNTER_PATH = HERE / "specs" / "counter4_4x4_regfb.json"
 SPEC4_REGFB_FSM_PATH = HERE / "specs" / "fsm3_4x4_regfb.json"
+SPEC_GEO_2X2_PATH = HERE / "specs" / "adder_2x2_geometric.json"
+SPEC_GEO_4X4_PATH = HERE / "specs" / "adder4_4x4_geometric.json"
+SPEC_GEO_8X4_PATH = HERE / "specs" / "adder8_8x4_geometric.json"
 
 
 def load_spec() -> dict:
@@ -95,6 +98,18 @@ def load_spec4_regfb_fsm() -> dict:
     return json.loads(SPEC4_REGFB_FSM_PATH.read_text())
 
 
+def load_spec_geo_2x2() -> dict:
+    return json.loads(SPEC_GEO_2X2_PATH.read_text())
+
+
+def load_spec_geo_4x4() -> dict:
+    return json.loads(SPEC_GEO_4X4_PATH.read_text())
+
+
+def load_spec_geo_8x4() -> dict:
+    return json.loads(SPEC_GEO_8X4_PATH.read_text())
+
+
 def combinational_eval(plan: dict, ext_values: dict[str, int]) -> dict[str, int]:
     """Evaluate a packed acyclic combinational fabric image in Python.
 
@@ -120,9 +135,16 @@ def combinational_eval(plan: dict, ext_values: dict[str, int]) -> dict[str, int]
         if not plan["sparse"]:
             return pool_vector()
         local = list(ext)
-        for w in range(plan["window"]):
-            src = t - 1 - w
-            local.append(tile_vals[src] if src >= 0 else 0)
+        if plan.get("geometric"):
+            candidates = g.geometric_candidates(
+                t, layout["rows"], layout["cols"], plan["window"]
+            )
+            for j in range(layout["max_geo_taps"]):
+                local.append(tile_vals[candidates[j]] if j < len(candidates) else 0)
+        else:
+            for w in range(plan["window"]):
+                src = t - 1 - w
+                local.append(tile_vals[src] if src >= 0 else 0)
         local.extend([0, 1])
         local.extend([0] * (layout["in_slots"] - len(local)))
         return local
@@ -158,9 +180,16 @@ def eval_sparse_ordered(plan: dict, ext_values: dict[str, int]) -> list[int]:
     tile_vals: list[int] = []
     for t in range(layout["ntiles"]):
         local = list(ext)
-        for w in range(plan["window"]):
-            src = t - 1 - w
-            local.append(tile_vals[src] if src >= 0 else 0)
+        if plan.get("geometric"):
+            candidates = g.geometric_candidates(
+                t, layout["rows"], layout["cols"], plan["window"]
+            )
+            for j in range(layout["max_geo_taps"]):
+                local.append(tile_vals[candidates[j]] if j < len(candidates) else 0)
+        else:
+            for w in range(plan["window"]):
+                src = t - 1 - w
+                local.append(tile_vals[src] if src >= 0 else 0)
         local.extend([0, 1])
         field = decoded["tiles"][t]
         index = 0
@@ -1215,6 +1244,271 @@ class RegisteredFeedbackTests(unittest.TestCase):
         header = g.format_header(g.build_config(load_spec()), "<test>")
         self.assertIn("localparam integer FABRIC_REG_FEEDBACK = 0;", header)
         self.assertIn("localparam integer FABRIC_SEQ_PERIOD = 0;", header)
+
+
+class GeometricRoutingTests(unittest.TestCase):
+    """GEOMETRIC=1: Manhattan window on the snake-mapped grid."""
+
+    def test_snake_coordinates_2x2(self):
+        self.assertEqual(
+            [g.snake_coord(i, 2, 2) for i in range(4)],
+            [(0, 0), (0, 1), (1, 1), (1, 0)],
+        )
+
+    def test_snake_coordinates_4x4_rows(self):
+        # Row 0 left-to-right, row 1 right-to-left, row 2 left-to-right.
+        self.assertEqual(g.snake_coord(0, 4, 4), (0, 0))
+        self.assertEqual(g.snake_coord(3, 4, 4), (0, 3))
+        self.assertEqual(g.snake_coord(4, 4, 4), (1, 3))
+        self.assertEqual(g.snake_coord(7, 4, 4), (1, 0))
+        self.assertEqual(g.snake_coord(8, 4, 4), (2, 0))
+        self.assertEqual(g.snake_coord(15, 4, 4), (3, 0))
+
+    def test_snake_coordinates_8x4(self):
+        self.assertEqual(g.snake_coord(0, 8, 4), (0, 0))
+        self.assertEqual(g.snake_coord(4, 8, 4), (1, 3))
+        self.assertEqual(g.snake_coord(8, 8, 4), (2, 0))
+        self.assertEqual(g.snake_coord(31, 8, 4), (7, 0))
+        # Consecutive indices are always Manhattan-adjacent, including turns.
+        coords = [g.snake_coord(i, 8, 4) for i in range(32)]
+        for i in range(1, 32):
+            self.assertEqual(g.manhattan(coords[i - 1], coords[i]), 1)
+
+    def test_candidates_are_earlier_and_in_window(self):
+        for rows, cols in ((2, 2), (4, 4), (8, 4)):
+            for t in range(rows * cols):
+                coord = g.snake_coord(t, rows, cols)
+                candidates = g.geometric_candidates(t, rows, cols, 2)
+                self.assertTrue(all(u < t for u in candidates))
+                self.assertTrue(
+                    all(g.manhattan(coord, g.snake_coord(u, rows, cols)) <= 2
+                        for u in candidates)
+                )
+
+    def test_geometric_layouts_match_rtl_widths(self):
+        two = g.fabric_layout(5, 2, 2, 3, sparse=True, window=2, geometric=True)
+        self.assertEqual(two["max_geo_taps"], 3)
+        self.assertEqual(two["in_pool_n"], 5 + 3 + 2)
+        self.assertEqual(two["in_sel_w"], 4)
+        self.assertEqual(two["config_w"], 144)
+        self.assertTrue(two["geometric"])
+
+        four = g.fabric_layout(9, 4, 4, 5, sparse=True, window=2, geometric=True)
+        self.assertEqual(four["max_geo_taps"], 6)
+        self.assertEqual(four["in_pool_n"], 9 + 6 + 2)
+        self.assertEqual(four["in_sel_w"], 5)
+        self.assertEqual(four["config_w"], 617)
+
+        eight = g.fabric_layout(17, 8, 4, 9, sparse=True, window=2, geometric=True)
+        self.assertEqual(eight["max_geo_taps"], 6)
+        self.assertEqual(eight["in_pool_n"], 17 + 6 + 2)
+        self.assertEqual(eight["in_sel_w"], 5)
+        self.assertEqual(eight["config_w"], 1238)
+
+    def test_geometric_local_pool_order(self):
+        inputs = ["a0", "b0", "a1", "b1", "cin"]
+        tiles = ["t0_s0", "t1_c1", "t2_s1", "t3_cout"]
+        local, index = g.geometric_local_pool(3, inputs, tiles, 2, 2, 2, 3)
+        self.assertEqual(local[:5], inputs)
+        # Earlier tiles inside radius 2, increasing index: t0, t1, t2.
+        self.assertEqual(local[5:8], ["t0_s0", "t1_c1", "t2_s1"])
+        self.assertEqual(local[8], "zero")
+        self.assertEqual(local[9], "one")
+        self.assertEqual(index["t1_c1"], 6)
+        # Tile 0 has no earlier tiles; its candidate slots read 0.
+        local0, index0 = g.geometric_local_pool(0, inputs, tiles, 2, 2, 2, 3)
+        self.assertEqual(local0[5:8], [None, None, None])
+        self.assertEqual(index0["zero"], 8)
+        self.assertNotIn(None, index0)
+
+    def test_geometric_specs_are_accepted(self):
+        for spec, cfg_w, taps in (
+            (load_spec_geo_2x2(), 144, 3),
+            (load_spec_geo_4x4(), 617, 6),
+            (load_spec_geo_8x4(), 1238, 6),
+        ):
+            with self.subTest(name=spec["name"]):
+                plan = g.build_config(spec)
+                self.assertTrue(plan["sparse"])
+                self.assertTrue(plan["geometric"])
+                self.assertEqual(plan["routing"], "geometric")
+                self.assertEqual(plan["window"], 2)
+                self.assertEqual(plan["layout"]["config_w"], cfg_w)
+                self.assertEqual(plan["layout"]["max_geo_taps"], taps)
+
+    def test_geometric_cli_flag_matches_spec_field(self):
+        for path in (SPEC_GEO_2X2_PATH, SPEC_GEO_4X4_PATH, SPEC_GEO_8X4_PATH):
+            with self.subTest(name=path.stem):
+                spec = json.loads(path.read_text())
+                from_spec = g.build_config(spec)
+                spec.pop("geometric")
+                spec.pop("window")
+                from_flag = g.build_config(spec, sparse=True, geometric=True, window=2)
+                self.assertEqual(from_spec["config"], from_flag["config"])
+                self.assertEqual(
+                    from_spec["layout"]["config_w"],
+                    from_flag["layout"]["config_w"],
+                )
+
+    def test_geometric_2x2_exhaustive_adder_equivalence(self):
+        plan = g.build_config(load_spec_geo_2x2())
+        for value in range(32):
+            a0 = (value >> 0) & 1
+            b0 = (value >> 1) & 1
+            a1 = (value >> 2) & 1
+            b1 = (value >> 3) & 1
+            cin = (value >> 4) & 1
+            outs = combinational_eval(
+                plan,
+                {"a0": a0, "b0": b0, "a1": a1, "b1": b1, "cin": cin},
+            )
+            total = a0 + b0 + cin + 2 * a1 + 2 * b1
+            self.assertEqual(outs["s0"], total & 1, msg=f"value={value}")
+            self.assertEqual(outs["s1"], (total >> 1) & 1, msg=f"value={value}")
+            self.assertEqual(outs["cout"], (total >> 2) & 1, msg=f"value={value}")
+
+    def test_geometric_4x4_exhaustive_adder_equivalence(self):
+        plan = g.build_config(load_spec_geo_4x4())
+        for value in range(512):
+            a = sum(((value >> (2 * i)) & 1) << i for i in range(4))
+            b = sum(((value >> (2 * i + 1)) & 1) << i for i in range(4))
+            cin = (value >> 8) & 1
+            outs = combinational_eval(
+                plan,
+                {
+                    "a0": (a >> 0) & 1,
+                    "b0": (b >> 0) & 1,
+                    "a1": (a >> 1) & 1,
+                    "b1": (b >> 1) & 1,
+                    "a2": (a >> 2) & 1,
+                    "b2": (b >> 2) & 1,
+                    "a3": (a >> 3) & 1,
+                    "b3": (b >> 3) & 1,
+                    "cin": cin,
+                },
+            )
+            total = a + b + cin
+            for i in range(4):
+                self.assertEqual(outs[f"s{i}"], (total >> i) & 1, msg=f"value={value}")
+            self.assertEqual(outs["cout"], (total >> 4) & 1, msg=f"value={value}")
+
+    def test_geometric_8x4_exhaustive_adder_equivalence(self):
+        plan = g.build_config(load_spec_geo_8x4())
+        for value in range(1 << 17):
+            ext, total = adder8_inputs(value)
+            outs = eval_sparse_ordered(plan, ext)
+            for i in range(8):
+                self.assertEqual(outs[i], (total >> i) & 1, msg=f"value={value} s{i}")
+            self.assertEqual(outs[8], (total >> 8) & 1, msg=f"value={value} cout")
+
+    def test_geometric_needs_radius_two_for_two_back_carry(self):
+        # The carry tile reads the previous carry at linear t-2.  On the snake
+        # grid that is Manhattan distance 2, so radius 1 must reject it and
+        # radius 2 must accept it on every grid.
+        for loader in (load_spec_geo_2x2, load_spec_geo_4x4, load_spec_geo_8x4):
+            spec = loader()
+            with self.subTest(name=spec["name"]):
+                spec["window"] = 1
+                with self.assertRaises(g.ConfigError):
+                    g.build_config(spec)
+                spec["window"] = 2
+                plan = g.build_config(spec)
+                self.assertTrue(plan["geometric"])
+
+    def test_geometric_rejects_out_of_window_tile_with_coordinates(self):
+        spec = {
+            "name": "geo_out_of_window",
+            "rows": 2,
+            "cols": 2,
+            "sparse": True,
+            "geometric": True,
+            "window": 1,
+            "inputs": ["a"],
+            "outputs": ["o"],
+            "tiles": [
+                {"name": "t0", "inputs": ["a", "zero", "zero", "zero"], "lut": "0x0001"},
+                {"name": "t1", "inputs": ["a", "zero", "zero", "zero"], "lut": "0x0001"},
+                {
+                    "name": "t2",
+                    "inputs": ["a", "zero", "zero", "zero"],
+                    "lut": "0x0001",
+                },
+                {
+                    "name": "t3",
+                    "inputs": ["t0", "a", "zero", "zero"],
+                    "lut": "0x0001",
+                },
+            ],
+            "output_select": ["t3"],
+        }
+        # t3 (1,0) -> t0 (0,0) is distance 1 (accepted); t3 -> t1 (0,1) is 2.
+        spec["tiles"][3]["inputs"][0] = "t1"
+        with self.assertRaises(g.ConfigError) as ctx:
+            g.build_config(spec)
+        text = str(ctx.exception)
+        self.assertIn("Manhattan distance 2", text)
+        self.assertIn("radius 1", text)
+        self.assertIn("strictly earlier", text)
+
+    def test_geometric_requires_sparse(self):
+        spec = load_spec4()
+        spec["geometric"] = True
+        with self.assertRaises(g.ConfigError):
+            g.build_config(spec)
+        with self.assertRaises(g.ConfigError):
+            g.build_config(load_spec4(), geometric=True)
+
+    def test_geometric_rejects_reg_feedback(self):
+        spec = load_spec_geo_2x2()
+        spec["reg_feedback"] = True
+        with self.assertRaises(g.ConfigError):
+            g.build_config(spec)
+        with self.assertRaises(g.ConfigError):
+            g.build_config(load_spec_geo_2x2(), reg_feedback=True)
+
+    def test_geometric_header_and_map_fields(self):
+        plan = g.build_config(load_spec_geo_4x4())
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = g.write_outputs(plan, Path(tmp), str(SPEC_GEO_4X4_PATH))
+            header = paths["vh"].read_text()
+            self.assertIn("localparam integer FABRIC_ROUTING_SPARSE = 1;", header)
+            self.assertIn("localparam integer FABRIC_GEOMETRIC = 1;", header)
+            self.assertIn("localparam integer FABRIC_GEO_SNAKE_ROW_MAJOR = 1;", header)
+            self.assertIn("localparam integer FABRIC_GEO_MAX_TAPS = 6;", header)
+            self.assertIn("localparam integer FABRIC_ROUTING_WINDOW = 2;", header)
+            self.assertIn("snake row-major", header)
+            map_text = paths["map"].read_text()
+            self.assertIn("routing:    geometric sparse/local window", map_text)
+            self.assertIn("geometry:   snake row-major", map_text)
+            self.assertIn("Manhattan radius 2", map_text)
+
+    def test_non_geometric_headers_stay_unchanged(self):
+        # The geometric fields are additive only for geometric images, so an
+        # existing sparse image keeps the same header text.
+        plan = g.build_config(load_spec4_sparse())
+        header = g.format_header(plan, "<test>")
+        self.assertNotIn("FABRIC_GEOMETRIC", header)
+        self.assertNotIn("snake row-major", header)
+
+    def test_geometric_image_differs_from_linear_sparse(self):
+        # The slot order changes (geometric candidates are increasing-index,
+        # linear slots are nearest-first), so the packed image is not the same
+        # bit pattern even when it maps the same adder.
+        for sparse_path, geo_path in (
+            (SPEC4_SPARSE_PATH, SPEC_GEO_4X4_PATH),
+            (SPEC8_8X4_PATH, SPEC_GEO_8X4_PATH),
+        ):
+            with self.subTest(geo=geo_path.stem):
+                sparse = g.build_config(json.loads(sparse_path.read_text()))
+                geo = g.build_config(json.loads(geo_path.read_text()))
+                self.assertEqual(geo["window"], 2)
+                self.assertNotEqual(sparse["config"], geo["config"])
+
+    def test_geometric_2x2_same_width_as_linear_sparse(self):
+        sparse = g.build_config(load_spec_sparse())
+        geo = g.build_config(load_spec_geo_2x2())
+        self.assertEqual(sparse["layout"]["config_w"], geo["layout"]["config_w"])
+        self.assertEqual(sparse["layout"]["in_sel_w"], geo["layout"]["in_sel_w"])
 
 
 class ValidationTests(unittest.TestCase):

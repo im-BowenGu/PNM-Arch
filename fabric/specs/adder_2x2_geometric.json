@@ -1,0 +1,72 @@
+{
+  "name": "adder_2x2_geometric",
+  "description": "2-bit ripple-carry adder on a 2x2 LUT4+FF fabric with geometric sparse/local input routing (Manhattan radius 2 on the snake-mapped grid).",
+  "rows": 2,
+  "cols": 2,
+  "inputs": [
+    "a0",
+    "b0",
+    "a1",
+    "b1",
+    "cin"
+  ],
+  "outputs": [
+    "s0",
+    "s1",
+    "cout"
+  ],
+  "tiles": [
+    {
+      "name": "t0_s0",
+      "inputs": [
+        "a0",
+        "b0",
+        "cin",
+        "zero"
+      ],
+      "lut": "0x9696",
+      "ff": 0
+    },
+    {
+      "name": "t1_c1",
+      "inputs": [
+        "a0",
+        "b0",
+        "cin",
+        "zero"
+      ],
+      "lut": "0xE8E8",
+      "ff": 0
+    },
+    {
+      "name": "t2_s1",
+      "inputs": [
+        "a1",
+        "b1",
+        "t1_c1",
+        "zero"
+      ],
+      "lut": "0x9696",
+      "ff": 0
+    },
+    {
+      "name": "t3_cout",
+      "inputs": [
+        "a1",
+        "b1",
+        "t1_c1",
+        "zero"
+      ],
+      "lut": "0xE8E8",
+      "ff": 0
+    }
+  ],
+  "output_select": [
+    "t0_s0",
+    "t2_s1",
+    "t3_cout"
+  ],
+  "routing": "sparse",
+  "window": 2,
+  "geometric": true
+}

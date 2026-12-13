@@ -381,17 +381,24 @@ concrete without conflating it with the OpenTile compute overlay.
   experimental mode. `SPARSE=1` (default `0`) selects a local input pool:
   external inputs, constants 0/1, and the previous `WINDOW` tiles (default 4) per
   tile input, with the shared pool still driving the external output muxes.
+  `GEOMETRIC=1` (default `0`, requires `SPARSE=1`) replaces the linear window
+  with strictly earlier tiles inside a Manhattan radius `WINDOW` on a
+  snake-mapped grid (row 0 left-to-right, row 1 right-to-left, ...).
   `PIPELINE=1` registers every tile output in the inter-tile
   route (no combinational tile-output-to-tile-input bypass); default `0` keeps
   the combinational route.
 - `fabric/fabric_layout.vh`: shared width formulas (`NTILES`, `POOL_N`,
   `SEL_W`, `TILE_CFG_W`, `CONFIG_W`) included by the parallel and serial
   fabric modules so their configuration widths cannot drift, plus the sparse
-  mode's `IN_POOL_N`, `IN_SEL_W`, `IN_SLOTS`, and mode-aware tile/config widths.
+  and geometric modes' `IN_POOL_N`, `IN_SEL_W`, `IN_SLOTS`, and mode-aware
+  tile/config widths.
+- `fabric/fabric_geometry.vh`: constant snake-grid functions (`row`, `col`,
+  Manhattan `dist`, in-window `count`/`max_count`, `tap`) included inside the
+  fabric modules for `GEOMETRIC=1`; no state and no configuration bits.
 - `fabric/fpga_fabric_serial.v`: a serial-config wrapper that shifts a
   `CONFIG_W`-bit LSB-first stream into a register and drives the same parallel
   bus on `cfg_load`. It is a simple shift register, not a vendor bitstream;
-  `PIPELINE`, `SPARSE`, and `WINDOW` pass through to the fabric.
+  `PIPELINE`, `SPARSE`, `GEOMETRIC`, and `WINDOW` pass through to the fabric.
 - A hand-written mapper (`fabric/gen_fabric_config.py`) that packs a small JSON
   netlist into a Verilog `localparam` header, a hex image, a comment map, and a
   LSB-first `bitstream.hex`, with validation and default feed-forward rejection
@@ -401,7 +408,10 @@ concrete without conflating it with the OpenTile compute overlay.
   pipe latencies) without changing packed image bytes. `--sparse` /
   `"routing": "sparse"` (or `"sparse": true`) plus `--window` selects the
   local-window mode and rejects a source outside the window and the
-  `--no-feedforward --sparse` combination.
+  `--no-feedforward --sparse` combination. `--geometric` / `"geometric": true`
+  (or `"routing": "geometric"`) selects the snake-grid Manhattan window, requires
+  sparse routing, and rejects a source that is not strictly earlier or outside
+  the radius with a message naming both tiles' coordinates and the distance.
 - Specs for a 2-bit adder on 2x2 (`fabric/specs/adder_2x2.json`) and a 4-bit
   adder on 4x4 (`fabric/specs/adder4_4x4.json`, 8 LUTs used, 8 spare tiles).
   Sparse variants reuse the same netlists: `fabric/specs/adder_2x2_sparse.json`
@@ -412,6 +422,13 @@ concrete without conflating it with the OpenTile compute overlay.
   fabrics: `fabric/specs/adder8_8x4_sparse.json` (32 tiles, 1238-bit image) and
   `fabric/specs/adder8_8x8_sparse.json` (64 tiles, 2431-bit image); the unused
   tiles are constant spares.
+- Geometric-routing specs reuse the same adder netlists with
+  `"routing": "geometric"`, `"window": 2`:
+  `fabric/specs/adder_2x2_geometric.json` (144-bit image, 3 candidate slots),
+  `fabric/specs/adder4_4x4_geometric.json` (617-bit image, 6 candidate slots),
+  and `fabric/specs/adder8_8x4_geometric.json` (1238-bit image, 6 candidate
+  slots).`WINDOW=2` is the smallest radius that accepts the carry chain; the tab
+  at `t-2` is Manhattan distance 2.
 - Combined sparse+pipeline specs (`"routing": "sparse"`, `"window": 4`,
   `"pipeline": true`): `fabric/specs/adder_2x2_sparse_pipe.json`,
   `fabric/specs/adder4_4x4_sparse_pipe.json`, and
@@ -447,6 +464,12 @@ concrete without conflating it with the OpenTile compute overlay.
 - A self-checking sparse bench (`fabric/tb_fpga_fabric_sparse_serial.v`) that
   instantiates `SPARSE=1`/the generated window, shifts the sparse bitstream, and
   re-checks 32/32 (2x2) and 512/512 (4x4) vectors with distinct PASS lines.
+- A self-checking geometric bench
+  (`fabric/tb_fpga_fabric_geometric_serial.v`) that instantiates `SPARSE=1` +
+  `GEOMETRIC=1` with the header's window, shifts the geometric bitstream, checks
+  the header's geometric fields and candidate count, and re-checks 32/32 (2x2),
+  512/512 (4x4), and 131072/131072 (8x4) vectors with distinct PASS lines and
+  `$fatal` on mismatch or timeout.
 - A self-checking combined sparse+pipeline bench
   (`fabric/tb_fpga_fabric_sparse_pipe_serial.v`) that instantiates `SPARSE=1` +
   `PIPELINE=1`, shifts the same sparse bitstream, and checks 32/32 (2x2,
@@ -481,6 +504,7 @@ concrete without conflating it with the OpenTile compute overlay.
   `bash fpga_fabric_serial_demo.sh`, `bash fpga_fabric_pipe_demo.sh`,
   `bash fpga_fabric_pipe_route_demo.sh`, `bash fpga_fabric_sparse_demo.sh`,
   `bash fpga_fabric_sparse_pipe_demo.sh`, `bash fpga_fabric_scale_demo.sh`,
+  `bash fpga_fabric_geometric_demo.sh`,
   `bash fpga_fabric_regfb_demo.sh`,
   `python3 -m unittest discover -s fabric -p 'test_gen_fabric_config.py' -v`,
   `PNM_SYNTH_MEM_GB=8 bash fabric/synth_fabric.sh`, and
@@ -507,7 +531,7 @@ concrete without conflating it with the OpenTile compute overlay.
   tile output in the routing pool, so no combinational tile-output-to-tile-input
   bypass exists. The route bench passes 2x2 32/32 (224 checks, max-latency 2,
   58 pre-latency proofs) and 4x4 512/512 (8192 checks, max-latency 4, 1446
-  pre-latency proofs). The generator suite is 89/89 tests.
+  pre-latency proofs). The generator suite is 108/108 tests.
 - Sparse/local routing (`SPARSE=1`, `WINDOW=4`) maps both checked-in adder
   specs and passes the same exhaustive checks: 2x2 32/32 (96 checks, 144-bit
   image) and 4x4 512/512 (2560 checks, 553-bit image, down from 617). The local
@@ -515,6 +539,17 @@ concrete without conflating it with the OpenTile compute overlay.
   0/1; a source outside that window and `--no-feedforward --sparse` are
   rejected. The 2x2 sparse image keeps the default 144-bit width because its
   11-source local pool still needs 4 select bits.
+- Geometric sparse/local routing (`SPARSE=1`, `GEOMETRIC=1`, `WINDOW=2`) maps
+  the same three adder netlists and passes the same exhaustive checks: 2x2 32/32
+  (144-bit image, 3 candidate slots), 4x4 512/512 (617-bit image, 6 candidate
+  slots), and 8x4 131072/131072 (1238-bit image, 6 candidate slots). The local
+  pool is external inputs, then earlier in-window tiles in increasing index
+  order, then constants 0/1; unused candidate slots read 0. A source that is not
+  strictly earlier, or outside the Manhattan radius, is rejected with both
+  tiles' `(row, col)` and the distance. `GEOMETRIC` requires `SPARSE`; a
+  `WINDOW=1` image is rejected because the carry chain's `t-2` hop is distance 2.
+  The 2x2 and 8x4 geometric widths equal linear sparse; the 4x4 image grows to
+  617 bits because a radius of 2 has six distinct earlier predecessors there.
 - The 4x4 scale-up maps a 4-bit adder onto 16 tiles with `CONFIG_W=617`
   (`SEL_W=5`, 32-slot pool) and leaves 8 tiles spare.
 - The 8-bit scale point maps a two-LUT-per-bit ripple-carry adder onto 16
@@ -586,6 +621,15 @@ concrete without conflating it with the OpenTile compute overlay.
     1138 DFF, 0 CARRY, 0 BRAM (2330 cells incl. 17 `$scopeinfo`), +16 DFF;
   - 8x4 sparse+pipeline serial runtime (`SPARSE=1`, `PIPELINE=1`): 3603 `SB_LUT4`,
     2540 DFF, 0 CARRY, 0 BRAM (6176 cells incl. 33 `$scopeinfo`), +32 DFF.
+  - 2x2 geometric serial runtime (`SPARSE=1`, `GEOMETRIC=1`, `W=2`): 217
+    `SB_LUT4`, 292 DFF, 0 CARRY, 0 BRAM (514 cells incl. 5 `$scopeinfo`),
+    cell-for-cell equal to the linear-sparse 2x2 row;
+  - 4x4 geometric serial runtime (`SPARSE=1`, `GEOMETRIC=1`, `W=2`): 1267
+    `SB_LUT4`, 1250 DFF, 0 CARRY, 0 BRAM (2534 cells incl. 17 `$scopeinfo`),
+    versus 1175/1122/2314 for linear sparse;
+  - 8x4 geometric serial runtime (`SPARSE=1`, `GEOMETRIC=1`, `W=2`): 3807
+    `SB_LUT4`, 2508 DFF, 0 CARRY, 0 BRAM (6348 cells incl. 33 `$scopeinfo`),
+    versus 3603/2508/6144 for linear sparse.
   - configured regfb 4x4 counter (`STATIC_CONFIG=1`, `REG_FEEDBACK=1`): 6
     `SB_LUT4`, 4 DFF, 0 CARRY, 0 BRAM (27 cells incl. 17 `$scopeinfo`);
   - configured regfb 4x4 mod-3 FSM (`STATIC_CONFIG=1`, `REG_FEEDBACK=1`): 2
@@ -639,6 +683,15 @@ concrete without conflating it with the OpenTile compute overlay.
   per tile output, at adder latency 2/4/8. Compared with sparse combinational
   (26.89/6.32/3.11 MHz), the routing pipeline raises the routed estimate to
   96.14/84.13/81.99 MHz on the same footprint.
+- Routed geometric serial wrappers (`SPARSE=1`, `GEOMETRIC=1`, `W=2`): 2x2 at
+  511/7680 LC (6%), 13/206 `SB_IO`, 4/8 `SB_GB`, **27.70 MHz**, no loops; 4x4 at
+  **2519/7680 LC (32%)**, 19/206 `SB_IO`, 4/8 `SB_GB`, **6.39 MHz**, no loops;
+  8x4 at **6317/7680 LC (82%)**, 31/206 `SB_IO`, 4/8 `SB_GB`, **3.16 MHz**, no
+  loops, 135100-byte packed `.bin`. All three route clean (no combinational
+  loops), so the earlier-tile filter preserves the feed-forward DAG. Versus
+  linear sparse (511/2299/6114 LC at 27.44/6.36/3.12 MHz in the same run), the
+  geometric rule is cell-for-cell equal on 2x2, +220 LC on 4x4, and +203 LC on
+  8x4, with Fmax within nextpnr's placement spread. No speedup is claimed.
 - Routed registered-feedback rows (nextpnr, no combinational loops): the folded
   counter is 12/7680 LC, 23/206 `SB_IO`, 1/8 `SB_GB`, **217.11 MHz**; the folded
   mod-3 FSM is 6/7680 LC, 21/206 `SB_IO`, 1/8 `SB_GB`, **379.94 MHz**. These are
@@ -689,6 +742,14 @@ concrete without conflating it with the OpenTile compute overlay.
   essentially unchanged Fmax (6.32 versus 6.36 MHz). The 2x2 sparse image stays
   144 bits / 511 LC. This is an area result, not a speedup or a commercial
   switchbox.
+- The geometric sparse/local mode (`SPARSE=1`, `GEOMETRIC=1`, `WINDOW=2`): a
+  second, documented locality rule on the same fabric that replaces the linear
+  window with strictly earlier tiles inside a Manhattan radius on a snake-mapped
+  grid. It keeps all three checked-in adder maps (32/32, 512/512, 131072/131072),
+  routes loop-free on all three grids, and matches linear-sparse width on 2x2
+  (144 bits) and 8x4 (1238 bits) while growing 4x4 from 553 to 617 bits. It is a
+  routing-locality rule, not real placement or a channel router; its area/Fmax
+  deltas (0/+220/+203 LC, within placement spread) are not a speedup claim.
 - The combined sparse+pipeline mode (`SPARSE=1`, `PIPELINE=1`): same sparse
   packed image and same LC/IO/GB footprint, +4/+16/+32 routing DFF, and route
   latency 2/4/8; the routed estimate rises from 26.89/6.32/3.11 MHz (sparse
@@ -724,9 +785,15 @@ reference and is not a runtime-fabric claim. The `PIPELINE=1` routing pipeline
 raises routed Fmax (95.62/78.06 MHz, nextpnr estimate) but trades one cycle per
 tile hop (adder latency 2/4); it is not a throughput, board, power, or
 zero-latency claim. The `SPARSE=1` window is linear in tile index (`t-1`,
-`t-2`, ...), not a Manhattan or geometric switchbox rule; it has no directional
-channels, segmented routing, global routing, or per-tile I/O, and its 4x4 area
-reduction comes with no measured Fmax gain (6.32 versus 6.36 MHz). The 8-bit
+`t-2`, ...) and the `GEOMETRIC=1` window is a Manhattan radius on snake-mapped
+tile indices; neither is a real placement, switchbox, or channel router, and
+neither has geometric placement, directional channels, segmented routing,
+global routing, or per-tile I/O. The linear-sparse 4x4 area reduction comes with
+no measured Fmax gain (6.32 versus 6.36 MHz), and the geometric rule is not a
+speedup: it matches linear-sparse area on 2x2, adds 220 LC on 4x4 (617 versus
+553 config bits), and adds 203 LC on 8x4, with routed Fmax inside nextpnr's
+placement spread. Geometric pipeline (`GEOMETRIC=1` + `PIPELINE=1`) variants were
+not added or measured. The 8-bit
 8x4 scale fabric is a mapping/routing proxy, not a benchmark: it misses the
 50 MHz target (3.11 MHz estimate), and the 8x8 fabric does not fit HX8K at all
 (156% LC). The 8-bit adder is still a hand-mapped two-LUT-per-bit ripple-carry
@@ -783,7 +850,12 @@ throughput result beyond one state update per clock.
   does not fit. Combining `SPARSE=1` with the `PIPELINE=1` routing pipeline on
   the same sparse image keeps the LC/IO/GB footprint and raises the 2x2/4x4/8x4
   routed estimate to 96.14/84.13/81.99 MHz at adder latency 2/4/8; the legacy
-  fully-connected crossbar is an experimental, non-PnR-clean mode. It is an
+  fully-connected crossbar is an experimental, non-PnR-clean mode. A geometric
+  `GEOMETRIC=1` sparse variant replaces the linear window with a Manhattan
+  radius on the snake-mapped grid: it keeps all three adder maps and routes
+  loop-free at 511/2519/6317 LC (27.70/6.39/3.16 MHz) on 2x2/4x4/8x4, within
+  linear-sparse Fmax spread and at equal width on 2x2/8x4 (4x4 grows to 617
+  bits). It is an
   architecture demo, not the OpenTile overlay and not a general FPGA toolchain;
   see the LUT-level fabric milestone above for measured numbers and caveats.
 - `make verify` regenerates `reports/report.{json,md}` from the fast matrix and

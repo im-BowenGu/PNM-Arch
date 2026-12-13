@@ -26,10 +26,10 @@ synthesis/map/PnR/bitgen flow for arbitrary Verilog.
 | | OpenTile compute overlay | LUT-level fabric MVP |
 | --- | --- | --- |
 | Path | `implementations/profiles/` | `fabric/` |
-| What it is | Ternary/binary matvec tile, local memory, 1-4 tile column-parallel array | 2x2 (default), 4x4, 8x4, and 8x8 LUT4+FF tiles with feed-forward input routing; optional sparse/local window mode; registered-feedback sequential mode over the dense pool |
-| Programming | Verilog parameters; runtime `cfg_op` / memory-mapped config image | Generated 144-bit (2x2), 617-bit (4x4), 1238-bit (8x4), or 2431-bit (8x8) config vector (`.vh`/`.hex`/`bitstream.hex`) + `cfg_load`, parallel or serial shift register; fixed image for synthesis; sparse mode keeps 144 bits (2x2) and shrinks 4x4 to 553 bits |
-| Verification | Self-checking matvec, array, and config-image benches | 32/32 (2x2), 512/512 (4x4), and exhaustive 131072/131072 (8-bit on 8x4/8x8) adder vectors, plus LUT4/FF truth-table/register/reset checks; sparse images re-check the same vectors; registered-feedback counter/FSM check one state per clock (20 counter updates, nine FSM updates) with stall/timeout detection |
-| Measured proxy | iCE40 mapping and one routed HX8K point | 10 `SB_LUT4` mapped adder; 216 `SB_LUT4`/148 DFF 2x2 runtime fabric (26.66 MHz routed); 1519 `SB_LUT4`/1250 DFF 4x4 serial fabric at 2771 LC (6.36 MHz routed); sparse/local 4x4 serial is 1175 `SB_LUT4`/1122 DFF at 2299 LC (6.32 MHz routed), sparse 2x2 is unchanged at 511 LC; the 8-bit 8x4 scale point maps to 3603 `SB_LUT4`/2508 DFF at 6113 LC (79%, 3.11 MHz routed) and 8x8 maps to 7091 `SB_LUT4`/4926 DFF but is 4339 LC over HX8K; `register_tiles` images leave the runtime routes unchanged (27.91/6.36 MHz); the true `PIPELINE=1` routing pipeline keeps the same image and LC at +4/+16 DFF and routes at 95.62/78.06 MHz with adder latency 2/4; folded fixed images reach 655.31/345.07 MHz only as a separate design point; `REG_FEEDBACK=1` maps a 4-bit counter and 2-bit mod-3 FSM with 612/602-bit images, config-blind runtime rows at 70.44/72.95/69.98 MHz, no loops; Yosys + nextpnr, no ABC |
+| What it is | Ternary/binary matvec tile, local memory, 1-4 tile column-parallel array | 2x2 (default), 4x4, 8x4, and 8x8 LUT4+FF tiles with feed-forward input routing; optional sparse/local window mode, linear or geometric; registered-feedback sequential mode over the dense pool |
+| Programming | Verilog parameters; runtime `cfg_op` / memory-mapped config image | Generated 144-bit (2x2), 617-bit (4x4), 1238-bit (8x4), or 2431-bit (8x8) config vector (`.vh`/`.hex`/`bitstream.hex`) + `cfg_load`, parallel or serial shift register; fixed image for synthesis; sparse mode keeps 144 bits (2x2) and shrinks 4x4 to 553 bits; geometric radius-2 mode keeps 144 bits (2x2) and 1238 bits (8x4) but grows 4x4 to 617 bits |
+| Verification | Self-checking matvec, array, and config-image benches | 32/32 (2x2), 512/512 (4x4), and exhaustive 131072/131072 (8-bit on 8x4/8x8) adder vectors, plus LUT4/FF truth-table/register/reset checks; sparse and geometric images re-check the same vectors; registered-feedback counter/FSM check one state per clock (20 counter updates, nine FSM updates) with stall/timeout detection |
+| Measured proxy | iCE40 mapping and one routed HX8K point | 10 `SB_LUT4` mapped adder; 216 `SB_LUT4`/148 DFF 2x2 runtime fabric (26.66 MHz routed); 1519 `SB_LUT4`/1250 DFF 4x4 serial fabric at 2771 LC (6.36 MHz routed); sparse/local 4x4 serial is 1175 `SB_LUT4`/1122 DFF at 2299 LC (6.32 MHz routed), sparse 2x2 is unchanged at 511 LC; geometric radius-2 is 217/1267/3807 `SB_LUT4` at 511/2519/6317 LC (27.70/6.39/3.16 MHz routed on 2x2/4x4/8x4, no loops); the 8-bit 8x4 scale point maps to 3603 `SB_LUT4`/2508 DFF at 6113 LC (79%, 3.11 MHz routed) and 8x8 maps to 7091 `SB_LUT4`/4926 DFF but is 4339 LC over HX8K; `register_tiles` images leave the runtime routes unchanged (27.91/6.36 MHz); the true `PIPELINE=1` routing pipeline keeps the same image and LC at +4/+16 DFF and routes at 95.62/78.06 MHz with adder latency 2/4; folded fixed images reach 655.31/345.07 MHz only as a separate design point; `REG_FEEDBACK=1` maps a 4-bit counter and 2-bit mod-3 FSM with 612/602-bit images, config-blind runtime rows at 70.44/72.95/69.98 MHz, no loops; Yosys + nextpnr, no ABC |
 | Scope | Compute overlay, not a LUT-level FPGA | Small hand-mapped fabric, not a general FPGA toolchain |
 
 See [`fabric/README.md`](fabric/README.md) for the LUT-level architecture,
@@ -111,6 +111,18 @@ output, so no combinational bypass is hidden. The combined 8x4 design still fits
 HX8K at 6113/7680 LC (79%) with no loops. These are nextpnr routed estimates,
 not board or throughput claims; the 8x8 fabric remains a mapping/simulation
 scale point that does not fit HX8K.
+
+`GEOMETRIC=1` (default `0`, requires `SPARSE=1`) is a second locality rule on
+the same fabric: it keeps strictly earlier tiles inside a Manhattan radius
+(`WINDOW=2`) on a snake-mapped grid (row 0 left-to-right, row 1 right-to-left,
+...) instead of the linear previous-four window. It keeps the checked-in adder
+maps and passes 32/32, 512/512, and 131072/131072 vectors. The 2x2 and 8x4
+images keep the sparse width (144 and 1238 bits); 4x4 grows from 553 to 617 bits
+because radius 2 has six distinct earlier predecessors. Routed on HX8K: 2x2 at
+511 LC / 27.70 MHz, 4x4 at 2519 LC / 6.39 MHz, 8x4 at 6317 LC (82%) / 3.16 MHz,
+all with no combinational loops. Versus linear sparse that is equal area on 2x2,
++220 LC on 4x4, and +203 LC on 8x4, with Fmax inside nextpnr's placement spread;
+it is a locality experiment, not a speedup or a real placement/channel router.
 
 Registered feedback (`REG_FEEDBACK=1`, default `0`) turns the same dense fabric
 into a sequential one: every tile output is registered in a routing tap, the

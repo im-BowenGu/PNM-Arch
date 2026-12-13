@@ -140,6 +140,63 @@ def _string_list(value, field: str, expected_len: int | None = None, unique: boo
     return list(value)
 
 
+def _validate_grid(index: int, rows: int, cols: int) -> None:
+    if not 0 <= index < rows * cols:
+        raise ConfigError(
+            f"tile index {index} is outside the {rows}x{cols} grid"
+        )
+
+
+def snake_coord(index: int, rows: int, cols: int) -> tuple[int, int]:
+    """Map a linear tile index to (row, col) by snake row-major order.
+
+    Row 0 runs left-to-right, row 1 right-to-left, row 2 left-to-right, and so
+    on.  This is the coordinate convention used by fabric_geometry.vh; the two
+    must agree or the generator would accept a tile the hardware forces to 0.
+    """
+    rows = _positive_int(rows, "rows")
+    cols = _positive_int(cols, "cols")
+    _validate_grid(index, rows, cols)
+    row, col = divmod(index, cols)
+    if row % 2 == 1:
+        col = cols - 1 - col
+    return row, col
+
+
+def manhattan(a: tuple[int, int], b: tuple[int, int]) -> int:
+    return abs(a[0] - b[0]) + abs(a[1] - b[1])
+
+
+def geometric_candidates(
+    tile_index: int, rows: int, cols: int, window: int
+) -> list[int]:
+    """Strictly earlier tiles within Manhattan distance ``window``.
+
+    ``fpga_fabric.v`` with SPARSE=1/GEOMETRIC=1 exposes exactly these tiles, in
+    increasing index order.  The ``u < tile_index`` filter is the feed-forward
+    rule: the Manhattan neighbourhood alone can contain later tiles, which
+    would break the routing DAG.
+    """
+    window = _positive_int(window, "window")
+    coord = snake_coord(tile_index, rows, cols)
+    return [
+        u
+        for u in range(tile_index)
+        if manhattan(coord, snake_coord(u, rows, cols)) <= window
+    ]
+
+
+def geometric_max_taps(rows: int, cols: int, window: int) -> int:
+    """Largest candidate count over all tiles (at least 1)."""
+    rows = _positive_int(rows, "rows")
+    cols = _positive_int(cols, "cols")
+    counts = [
+        len(geometric_candidates(t, rows, cols, window))
+        for t in range(rows * cols)
+    ]
+    return max(1, max(counts, default=0))
+
+
 def fabric_layout(
     n_in: int,
     rows: int,
@@ -147,6 +204,7 @@ def fabric_layout(
     n_out: int,
     sparse: bool = False,
     window: int = 4,
+    geometric: bool = False,
 ) -> dict:
     """Return derived widths for a fabric shape.
 
@@ -154,6 +212,8 @@ def fabric_layout(
     keeps the original shared-pool layout exactly.  ``sparse=True`` switches
     the per-tile input selects to the local window described in the module
     docstring while the external output mux keeps the full pool and ``SEL_W``.
+    ``geometric=True`` (only with ``sparse=True``) reserves the maximum number
+    of earlier in-window tiles rather than exactly ``window`` slots.
     """
     n_in = _positive_int(n_in, "N_IN")
     rows = _positive_int(rows, "ROWS")
@@ -162,14 +222,23 @@ def fabric_layout(
     window = _positive_int(window, "WINDOW")
     if not isinstance(sparse, bool):
         raise ConfigError(f"sparse must be a boolean, got {sparse!r}")
+    if not isinstance(geometric, bool):
+        raise ConfigError(f"geometric must be a boolean, got {geometric!r}")
+    if geometric and not sparse:
+        raise ConfigError("geometric routing requires sparse/local routing")
 
     ntiles = rows * cols
     pool_n = n_in + ntiles + len(POOL_EXTRA_NAMES)
     sel_w = max(1, clog2(pool_n))
     pool_slots = 1 << sel_w
 
+    max_geo_taps = 0
     if sparse:
-        in_pool_n = n_in + window + len(POOL_EXTRA_NAMES)
+        if geometric:
+            max_geo_taps = geometric_max_taps(rows, cols, window)
+            in_pool_n = n_in + max_geo_taps + len(POOL_EXTRA_NAMES)
+        else:
+            in_pool_n = n_in + window + len(POOL_EXTRA_NAMES)
         in_sel_w = max(1, clog2(in_pool_n))
         in_slots = 1 << in_sel_w
         in_pad = in_slots - in_pool_n
@@ -197,7 +266,9 @@ def fabric_layout(
         # Sparse/local input-routing fields.  In the default mode these mirror
         # the shared-pool values so every existing image stays bit-identical.
         "sparse": sparse,
+        "geometric": geometric,
         "window": window,
+        "max_geo_taps": max_geo_taps,
         "in_pool_n": in_pool_n,
         "in_sel_w": in_sel_w,
         "in_slots": in_slots,
@@ -236,6 +307,39 @@ def sparse_local_pool(
     for w in range(window):
         src = tile_index - 1 - w
         local.append(tile_names[src] if src >= 0 else None)
+    local.extend(POOL_EXTRA_NAMES)
+    index = {name: i for i, name in enumerate(local) if name is not None}
+    return local, index
+
+
+def geometric_local_pool(
+    tile_index: int,
+    inputs: list[str],
+    tile_names: list[str],
+    rows: int,
+    cols: int,
+    window: int,
+    max_taps: int,
+) -> tuple[list[str | None], dict[str, int]]:
+    """Return one tile's geometric local-pool slot order and name -> slot map.
+
+    Slot order matches ``fpga_fabric.v`` with SPARSE=1/GEOMETRIC=1:
+
+      [0 .. N_IN-1]              external inputs
+      [N_IN + j]                 j-th strictly earlier tile within Manhattan
+                                 distance <= window, in increasing tile index;
+                                 unused slots are None and read 0
+      [N_IN + max_taps]          zero
+      [N_IN + max_taps + 1]      one
+
+    The pool is padded to ``max_taps`` candidate slots even for tiles that have
+    fewer in-window predecessors, so zero/one stay at the same index for every
+    tile.
+    """
+    candidates = geometric_candidates(tile_index, rows, cols, window)
+    local: list[str | None] = list(inputs)
+    for j in range(max_taps):
+        local.append(tile_names[candidates[j]] if j < len(candidates) else None)
     local.extend(POOL_EXTRA_NAMES)
     index = {name: i for i, name in enumerate(local) if name is not None}
     return local, index
@@ -408,6 +512,7 @@ def normalize_spec(
     sparse: bool = False,
     window: int = 4,
     reg_feedback: bool = False,
+    geometric: bool = False,
 ) -> dict:
     """Validate and normalize a JSON fabric spec.
 
@@ -427,12 +532,17 @@ def normalize_spec(
     change the packed image: the routing registers are an elaboration choice
     (``fpga_fabric.v`` parameter ``PIPELINE``), not configuration bits.
 
+    ``geometric=True`` (or ``"geometric": true`` / ``"routing": "geometric"``)
+    replaces the linear sparse window with a Manhattan-distance window on the
+    snake-mapped grid.  It requires ``sparse`` and rejects any tile source that
+    is not a strictly earlier tile within ``window`` Manhattan steps.
+
     ``reg_feedback=True`` (or ``"reg_feedback": true`` in the spec) selects the
     registered-feedback sequential elaboration: every tile output enters the
     pool through a tap register, so tile-graph cycles are legal, any tap is
-    selectable, and the sparse window/feed-forward mask does not apply.  It
-    reuses the dense pool layout and supersedes ``pipeline``.  It cannot be
-    combined with ``sparse``.
+    selectable, and the sparse/geometric window and feed-forward mask do not
+    apply.  It reuses the dense pool layout and supersedes ``pipeline``.  It
+    cannot be combined with ``sparse`` or ``geometric``.
     """
     if not isinstance(spec, dict):
         raise ConfigError("spec must be a JSON object")
@@ -444,15 +554,37 @@ def normalize_spec(
         raise ConfigError("name may only contain letters, digits, '_' and '-'")
 
     routing_field = spec.get("routing")
-    if routing_field is not None and routing_field not in ("crossbar", "feedforward", "sparse"):
+    if routing_field is not None and routing_field not in (
+        "crossbar",
+        "feedforward",
+        "sparse",
+        "geometric",
+    ):
         raise ConfigError(
-            "routing must be 'crossbar', 'feedforward', or 'sparse', "
-            f"got {routing_field!r}"
+            "routing must be 'crossbar', 'feedforward', 'sparse', or "
+            f"'geometric', got {routing_field!r}"
         )
     sparse_field = spec.get("sparse", False)
     if not isinstance(sparse_field, bool):
         raise ConfigError(f"sparse must be a boolean, got {sparse_field!r}")
-    sparse_mode = bool(sparse) or sparse_field or routing_field == "sparse"
+    sparse_mode = (
+        bool(sparse)
+        or sparse_field
+        or routing_field in ("sparse", "geometric")
+    )
+    geometric_field = spec.get("geometric", False)
+    if not isinstance(geometric_field, bool):
+        raise ConfigError(f"geometric must be a boolean, got {geometric_field!r}")
+    geometric_mode = (
+        bool(geometric)
+        or geometric_field
+        or routing_field == "geometric"
+    )
+    if geometric_mode and not sparse_mode:
+        raise ConfigError(
+            "geometric routing requires sparse/local routing; combine "
+            "--geometric with --sparse or set \"sparse\": true"
+        )
     if not isinstance(window, int) or isinstance(window, bool) or window < 1:
         raise ConfigError(f"window must be a positive integer, got {window!r}")
     spec_window = spec.get("window", window)
@@ -469,6 +601,11 @@ def normalize_spec(
             "registered-feedback routing uses the dense pool; "
             "do not combine --reg-feedback with --sparse"
         )
+    if reg_feedback_mode and geometric_mode:
+        raise ConfigError(
+            "registered-feedback routing supersedes the sparse/geometric "
+            "window; do not combine --reg-feedback with --geometric"
+        )
 
     if sparse_mode and not feedforward:
         raise ConfigError(
@@ -479,8 +616,11 @@ def normalize_spec(
         # The taps are the sequential boundary, so the feed-forward mask and
         # the local window are both bypassed and the dense pool is used.
         sparse_mode = False
+        geometric_mode = False
         feedforward = False
         routing = "reg_feedback"
+    elif geometric_mode:
+        routing = "geometric"
     elif sparse_mode:
         routing = "sparse"
     elif routing_field == "crossbar":
@@ -559,12 +699,40 @@ def normalize_spec(
             f"got {register_field!r}"
         )
 
+    geo_max_taps = geometric_max_taps(rows, cols, window) if geometric_mode else 0
     tiles = []
     for i, raw in enumerate(raw_tiles):
         inputs4 = _string_list(raw.get("inputs"), f"tiles[{i}].inputs", INPUTS_PER_TILE, unique=False)
         local_pool = None
         local_index = None
-        if sparse_mode:
+        if geometric_mode:
+            local_pool, local_index = geometric_local_pool(
+                i, inputs, tile_names, rows, cols, window, geo_max_taps
+            )
+            for src in inputs4:
+                if src in local_index:
+                    continue
+                src_index = name_to_tile.get(src)
+                where = f"tile {i} at {snake_coord(i, rows, cols)}"
+                if src_index is None:
+                    raise ConfigError(
+                        f"tiles[{i}] ({tile_names[i]}) selects {src!r}, which is "
+                        f"not an external input, a constant, or an earlier tile "
+                        f"in its geometric local pool ({where}, Manhattan "
+                        f"radius {window} on the {rows}x{cols} snake grid)"
+                    )
+                dist = manhattan(
+                    snake_coord(i, rows, cols),
+                    snake_coord(src_index, rows, cols),
+                )
+                raise ConfigError(
+                    f"tiles[{i}] ({tile_names[i]}) selects {src!r} "
+                    f"(tile {src_index} at {snake_coord(src_index, rows, cols)}) "
+                    f"at Manhattan distance {dist} from {where}; the geometric "
+                    f"window is radius {window} on the {rows}x{cols} snake grid "
+                    f"and admits only strictly earlier tiles"
+                )
+        elif sparse_mode:
             local_pool, local_index = sparse_local_pool(i, inputs, tile_names, window)
             for src in inputs4:
                 if src not in local_index:
@@ -620,7 +788,13 @@ def normalize_spec(
         )
 
     layout = fabric_layout(
-        len(inputs), rows, cols, len(outputs), sparse=sparse_mode, window=window
+        len(inputs),
+        rows,
+        cols,
+        len(outputs),
+        sparse=sparse_mode,
+        window=window,
+        geometric=geometric_mode,
     )
     if layout["pool_n"] != len(pool):
         raise ConfigError("internal pool-size mismatch")
@@ -629,10 +803,10 @@ def normalize_spec(
         raise ConfigError("pool index does not fit SEL_W")
     if sparse_mode:
         if layout["in_pool_n"] != len(tiles[0]["local_pool"]):
-            raise ConfigError("internal sparse pool-size mismatch")
+            raise ConfigError("internal sparse/geometric pool-size mismatch")
         for tile in tiles:
             if max(tile["local_index"].values()) >= layout["in_slots"]:
-                raise ConfigError("sparse local index does not fit IN_SEL_W")
+                raise ConfigError("sparse/geometric local index does not fit IN_SEL_W")
 
     return {
         "name": name,
@@ -648,6 +822,7 @@ def normalize_spec(
         "layout": layout,
         "routing": routing,
         "sparse": sparse_mode,
+        "geometric": geometric_mode,
         "window": window,
         "feedforward": bool(feedforward),
         "reg_feedback": reg_feedback_mode,
@@ -669,6 +844,7 @@ def build_config(
     sparse: bool = False,
     window: int = 4,
     reg_feedback: bool = False,
+    geometric: bool = False,
 ) -> dict:
     """Return a normalized, laid-out plan including the packed config word."""
     plan = normalize_spec(
@@ -678,6 +854,7 @@ def build_config(
         sparse=sparse,
         window=window,
         reg_feedback=reg_feedback,
+        geometric=geometric,
     )
     layout = plan["layout"]
     sel_w = layout["sel_w"]
@@ -808,6 +985,15 @@ def _routing_desc(plan: dict) -> str:
             "registered feedback (REG_FEEDBACK=1; every tile output enters the "
             "pool through a tap register, any tap selectable, dense pool)"
         )
+    if plan.get("geometric"):
+        layout = plan["layout"]
+        return (
+            f"geometric sparse/local window (Manhattan radius {plan['window']} "
+            f"on a snake row-major {layout['rows']}x{layout['cols']} grid, "
+            f"increasing-index earlier tiles, up to {layout['max_geo_taps']} "
+            f"taps, IN_SEL_W={layout['in_sel_w']}; simplified connection block, "
+            "not a commercial switchbox or placement rule)"
+        )
     if plan.get("sparse"):
         layout = plan["layout"]
         return (
@@ -898,6 +1084,15 @@ def format_map(plan: dict) -> str:
         "  routing:    " + _routing_desc(plan),
         *(
             [
+                "  geometry:   snake row-major (row 0 L->R, row 1 R->L, ...); "
+                f"Manhattan radius {plan['window']}, "
+                f"max {layout['max_geo_taps']} earlier taps per tile"
+            ]
+            if plan.get("geometric")
+            else []
+        ),
+        *(
+            [
                 f"  local pool: {layout['in_pool_n']} sources, "
                 f"IN_SEL_W={layout['in_sel_w']}, {layout['in_slots']} slots "
                 f"({layout['in_pad']} reserved)"
@@ -951,6 +1146,17 @@ def format_header(plan: dict, source: str) -> str:
         f"{layout['n_in']} external inputs, {layout['n_out']} external outputs.",
         f"// Config: {layout['config_w']} bits; pool: {layout['pool_n']} sources, "
         f"SEL_W={layout['sel_w']}; routing: {plan['routing']}.",
+        *(
+            [
+                f"// Geometric window: Manhattan distance <= {plan['window']} on a",
+                f"// snake row-major {layout['rows']}x{layout['cols']} grid "
+                "(row 0 L->R, row 1 R->L, ...);",
+                "// strictly earlier tiles only, in increasing tile-index order, "
+                f"up to {layout['max_geo_taps']} taps.",
+            ]
+            if plan.get("geometric")
+            else []
+        ),
         "// Per-tile slice: [15:0] LUT truth table, [16] FF select,",
         "//   [17 + k*IN_SEL_W +: IN_SEL_W] input-k source select (k=0..3).",
         "// Output mux follows the tiles: [o*SEL_W +: SEL_W] per external output.",
@@ -972,6 +1178,16 @@ def format_header(plan: dict, source: str) -> str:
         f"localparam integer FABRIC_ROUTING_SPARSE = "
         f"{1 if plan.get('sparse') else 0};",
         f"localparam integer FABRIC_ROUTING_WINDOW = {plan.get('window', 4)};",
+        *(
+            [
+                "localparam integer FABRIC_GEOMETRIC = 1;",
+                "localparam integer FABRIC_GEO_SNAKE_ROW_MAJOR = 1;",
+                f"localparam integer FABRIC_GEO_MAX_TAPS = "
+                f"{layout['max_geo_taps']};",
+            ]
+            if plan.get("geometric")
+            else []
+        ),
         f"localparam integer FABRIC_REG_FEEDBACK = "
         f"{1 if plan.get('reg_feedback') else 0};",
         f"localparam integer FABRIC_SEQ_PERIOD = "
@@ -1041,10 +1257,16 @@ def summary(plan: dict, paths: dict) -> str:
         f"SEL_W={layout['sel_w']}, pool={layout['pool_n']}\n"
         f"  routing: {plan['routing']}"
         + (
-            f" (window={plan['window']}, IN_SEL_W={layout['in_sel_w']}, "
+            f" (Manhattan radius={plan['window']}, max taps="
+            f"{layout['max_geo_taps']}, IN_SEL_W={layout['in_sel_w']}, "
             f"local pool={layout['in_pool_n']})"
-            if plan.get("sparse")
-            else ""
+            if plan.get("geometric")
+            else (
+                f" (window={plan['window']}, IN_SEL_W={layout['in_sel_w']}, "
+                f"local pool={layout['in_pool_n']})"
+                if plan.get("sparse")
+                else ""
+            )
         )
         + (" (registered feedback, one tap update per clock)"
            if plan.get("reg_feedback")
@@ -1102,11 +1324,25 @@ def main(argv=None) -> int:
         ),
     )
     parser.add_argument(
+        "--geometric",
+        dest="geometric",
+        action="store_true",
+        default=False,
+        help=(
+            "use the geometric sparse/local window: strictly earlier tiles "
+            "within --window Manhattan distance on the snake-mapped grid; "
+            "requires --sparse"
+        ),
+    )
+    parser.add_argument(
         "--window",
         dest="window",
         type=int,
         default=4,
-        help="previous tile outputs visible per tile input in sparse mode (default 4)",
+        help=(
+            "previous tiles visible in linear sparse mode, or Manhattan "
+            "radius in geometric mode (default 4)"
+        ),
     )
     parser.add_argument(
         "--reg-feedback",
@@ -1132,6 +1368,7 @@ def main(argv=None) -> int:
             sparse=args.sparse,
             window=args.window,
             reg_feedback=args.reg_feedback,
+            geometric=args.geometric,
         )
         paths = write_outputs(plan, Path(args.out), str(spec_path))
     except (ConfigError, OSError, json.JSONDecodeError) as exc:

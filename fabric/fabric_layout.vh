@@ -26,6 +26,12 @@
 //   TILE_CFG_W  = 17 + 4*IN_SEL_W
 //   CONFIG_W    = NTILES*TILE_CFG_W + OUT_CFG_W
 //
+// GEOMETRIC=1 (only with SPARSE=1) replaces the linear WINDOW slots with the
+// strictly earlier tiles inside a Manhattan-distance window on the snake-mapped
+// ROWS x COLS grid.  The number of such tiles varies per tile, so the shared
+// pool reserves MAXCAND slots (the maximum over all tiles) and unused slots
+// read 0.  See fabric_geometry.vh for the coordinate convention.
+//
 // SPARSE=0 keeps the original formulas bit-for-bit.
 // =============================================================================
 `ifndef FABRIC_LAYOUT_VH
@@ -81,5 +87,26 @@
     (`FABRIC_NTILES(ROWS, COLS) * \
      `FABRIC_TILE_CFG_W_MODE(N_IN, ROWS, COLS, SPARSE, WINDOW) + \
      `FABRIC_OUT_CFG_W(N_IN, ROWS, COLS, N_OUT))
+
+// Geometric sparse/local routing (GEOMETRIC=1 with SPARSE=1).  MAXCAND is the
+// largest number of strictly earlier tiles inside the Manhattan window, from
+// the fabric_geometry.vh functions.  The local pool is
+//
+//   local[0 .. N_IN-1]              ext_in
+//   local[N_IN + j]                 the j-th earlier in-window tile, or 0
+//   local[N_IN + MAXCAND]           constant 0
+//   local[N_IN + MAXCAND + 1]       constant 1
+//   [N_IN+MAXCAND+2 .. 2**IN_SEL_W-1] reserved, reads 0
+//
+// so the local pool width is N_IN + MAXCAND + 2, matching the generator.
+`define FABRIC_GEO_IN_POOL_N(N_IN, MAXCAND) \
+    ((N_IN) + (MAXCAND) + 2)
+
+`define FABRIC_GEO_IN_SEL_W(N_IN, MAXCAND) \
+    ((`FABRIC_GEO_IN_POOL_N(N_IN, MAXCAND) <= 2) ? 1 : \
+     $clog2(`FABRIC_GEO_IN_POOL_N(N_IN, MAXCAND)))
+
+`define FABRIC_GEO_IN_SLOTS(N_IN, MAXCAND) \
+    (1 << `FABRIC_GEO_IN_SEL_W(N_IN, MAXCAND))
 
 `endif

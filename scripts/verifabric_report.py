@@ -528,6 +528,12 @@ def fast_checks() -> list:
             description="8-bit adder, exhaustive 2^17 vectors on 8x4 and 8x8.",
         ),
         check(
+            "fabric-geometric-demo", "simulation", "simulation",
+            ["bash", "fpga_fabric_geometric_demo.sh"],
+            parser=parse_pass_lines,
+            description="Geometric sparse routing, 2x2/4x4/8x4 (8x4 exhaustive).",
+        ),
+        check(
             "fabric-regfb-demo", "simulation", "simulation",
             ["bash", "fpga_fabric_regfb_demo.sh"],
             parser=parse_pass_lines,

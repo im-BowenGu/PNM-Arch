@@ -24,7 +24,11 @@
 #                             the local window, while the external output muxes
 #                             keep the full pool.  Sparse+pipeline rows combine
 #                             SPARSE=1 with PIPELINE=1: the sparse muxes plus one
-#                             routing register per tile output.
+#                             routing register per tile output.  Geometric rows
+#                             set SPARSE=1, GEOMETRIC=1, WINDOW=2: a Manhattan
+#                             window on the snake-mapped grid, strictly earlier
+#                             tiles only (same connection-block stand-in, not a
+#                             placement rule).
 #   fpga_fabric_pipe_top      STATIC_CONFIG=1 with the generated pipelined
 #                             image (every tile cfg[16]=1).  This is the real
 #                             configured pipeline: Yosys sees the registers.
@@ -84,6 +88,12 @@ python3 fabric/gen_fabric_config.py \
     --spec fabric/specs/counter4_4x4_regfb.json --out "$GEN" --quiet
 python3 fabric/gen_fabric_config.py \
     --spec fabric/specs/fsm3_4x4_regfb.json --out "$GEN" --quiet
+python3 fabric/gen_fabric_config.py \
+    --spec fabric/specs/adder_2x2_geometric.json --out "$GEN" --quiet
+python3 fabric/gen_fabric_config.py \
+    --spec fabric/specs/adder4_4x4_geometric.json --out "$GEN" --quiet
+python3 fabric/gen_fabric_config.py \
+    --spec fabric/specs/adder8_8x4_geometric.json --out "$GEN" --quiet
 
 # -- tool discovery ----------------------------------------------------------
 YOSYS=${YOSYS:-}
@@ -275,6 +285,30 @@ parse_stat "$GEN/sparse_8x4_pipe_route.yosys.log"
 sparse8x4r_cells=$cells sparse8x4r_lut4=$lut4 sparse8x4r_dff=$dff sparse8x4r_carry=$carry sparse8x4r_ram=$ram sparse8x4r_scope=$scope
 sparse8x4r_hw=$((sparse8x4r_cells - sparse8x4r_scope))
 
+# Geometric sparse/local input routing (SPARSE=1, GEOMETRIC=1, WINDOW=2).  Each
+# tile input sees external inputs, constants, and the strictly earlier tiles
+# inside Manhattan distance 2 on the snake-mapped grid.  The netlist is
+# config-blind like the other serial rows, so these rows price the runtime
+# fabric.  The 2x2/8x4 widths match linear sparse; the 4x4 grows to 617 bits
+# because the Manhattan window has more distinct predecessors than W=4.
+run_top fpga_fabric_serial "$GEN/geo_2x2.yosys.log" \
+    "chparam -set SPARSE 1 -set GEOMETRIC 1 -set WINDOW 2 fpga_fabric_serial;"
+parse_stat "$GEN/geo_2x2.yosys.log"
+geo2_cells=$cells geo2_lut4=$lut4 geo2_dff=$dff geo2_carry=$carry geo2_ram=$ram geo2_scope=$scope
+geo2_hw=$((geo2_cells - geo2_scope))
+
+run_top fpga_fabric_serial "$GEN/geo_4x4.yosys.log" \
+    "chparam -set ROWS 4 -set COLS 4 -set N_IN 9 -set N_OUT 5 -set SPARSE 1 -set GEOMETRIC 1 -set WINDOW 2 fpga_fabric_serial;"
+parse_stat "$GEN/geo_4x4.yosys.log"
+geo4_cells=$cells geo4_lut4=$lut4 geo4_dff=$dff geo4_carry=$carry geo4_ram=$ram geo4_scope=$scope
+geo4_hw=$((geo4_cells - geo4_scope))
+
+run_top fpga_fabric_serial "$GEN/geo_8x4.yosys.log" \
+    "chparam -set ROWS 8 -set COLS 4 -set N_IN 17 -set N_OUT 9 -set SPARSE 1 -set GEOMETRIC 1 -set WINDOW 2 fpga_fabric_serial;"
+parse_stat "$GEN/geo_8x4.yosys.log"
+geo8x4_cells=$cells geo8x4_lut4=$lut4 geo8x4_dff=$dff geo8x4_carry=$carry geo8x4_ram=$ram geo8x4_scope=$scope
+geo8x4_hw=$((geo8x4_cells - geo8x4_scope))
+
 # Registered-feedback sequential images (REG_FEEDBACK=1).  The fixed rows fold
 # the counter/FSM image and keep the tap registers, so they price the actual
 # mapped sequential design.  The serial runtime rows keep the whole config-blind
@@ -313,6 +347,7 @@ echo "  images: adder_2x2 (144-bit config, 4 tiles); adder4_4x4 (617-bit config,
 echo "          sparse adder_2x2 (144-bit); sparse adder4_4x4 (553-bit);"
 echo "          sparse adder8_8x4 (1238-bit, 32 tiles); sparse adder8_8x8 (2431-bit, 64 tiles)"
 echo "          sparse+pipeline reuse the sparse images (route registers are RTL)"
+echo "          geometric 2x2/4x4/8x4 (144/617/1238-bit, Manhattan radius 2)"
 echo "          regfb4 counter/FSM (612/602-bit dense images, 16-tile registered taps)"
 printf "  %-46s %-38s %s\n" "variant" "hardware cells (Yosys total)" "SB_LUT4 / SB_DFF* / SB_CARRY / SB_RAM40"
 printf "  %-46s %-38s %s\n" \
@@ -388,6 +423,18 @@ printf "  %-46s %-38s %s\n" \
     "$sparse8x4r_hw ($sparse8x4r_cells incl. $sparse8x4r_scope scopeinfo)" \
     "$sparse8x4r_lut4 / $sparse8x4r_dff / $sparse8x4r_carry / $sparse8x4r_ram"
 printf "  %-46s %-38s %s\n" \
+    "2x2 serial runtime, geometric (SPARSE=1, GEO=1, W=2)" \
+    "$geo2_hw ($geo2_cells incl. $geo2_scope scopeinfo)" \
+    "$geo2_lut4 / $geo2_dff / $geo2_carry / $geo2_ram"
+printf "  %-46s %-38s %s\n" \
+    "4x4 serial runtime, geometric (SPARSE=1, GEO=1, W=2)" \
+    "$geo4_hw ($geo4_cells incl. $geo4_scope scopeinfo)" \
+    "$geo4_lut4 / $geo4_dff / $geo4_carry / $geo4_ram"
+printf "  %-46s %-38s %s\n" \
+    "8x4 serial runtime, geometric (SPARSE=1, GEO=1, W=2)" \
+    "$geo8x4_hw ($geo8x4_cells incl. $geo8x4_scope scopeinfo)" \
+    "$geo8x4_lut4 / $geo8x4_dff / $geo8x4_carry / $geo8x4_ram"
+printf "  %-46s %-38s %s\n" \
     "configured regfb 4x4 counter (REG_FEEDBACK=1)" \
     "$regfb4c_hw ($regfb4c_cells incl. $regfb4c_scope scopeinfo)" \
     "$regfb4c_lut4 / $regfb4c_dff / $regfb4c_carry / $regfb4c_ram"
@@ -415,6 +462,9 @@ echo "  keep the same packed image."
 echo "  regfb rows keep the tap registers (16 DFF) and let the tile graph contain"
 echo "  cycles; the fixed rows fold the counter/FSM image, the serial rows price"
 echo "  the config-blind runtime fabric."
+echo "  geometric rows elaborate SPARSE=1 GEOMETRIC=1 WINDOW=2: a Manhattan-radius"
+echo "  window on the snake-mapped grid, strictly earlier tiles only.  The 4x4"
+echo "  window reserves 17 local sources (617-bit image); 2x2/8x4 match sparse."
 echo "  logs: $GEN/adder_fixed.yosys.log"
 echo "        $GEN/adder_rt.yosys.log"
 echo "        $GEN/adder_rt_full.yosys.log"
@@ -436,3 +486,6 @@ echo "        $GEN/regfb4_fsm.yosys.log"
 echo "        $GEN/serial_4x4_regfb.yosys.log"
 echo "        $GEN/serial_4x4_regfb_counter.yosys.log"
 echo "        $GEN/serial_4x4_regfb_fsm.yosys.log"
+echo "        $GEN/geo_2x2.yosys.log"
+echo "        $GEN/geo_4x4.yosys.log"
+echo "        $GEN/geo_8x4.yosys.log"

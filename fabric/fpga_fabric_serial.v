@@ -68,6 +68,13 @@ module fpga_fabric_serial (
     parameter SPARSE = 0;
     parameter WINDOW = 4;
 
+    // Geometric sparse/local window.  Passed through to fpga_fabric: with
+    // SPARSE=1 and GEOMETRIC=1 the per-tile local pool contains the strictly
+    // earlier tiles inside Manhattan distance WINDOW on the snake-mapped grid.
+    // This is an elaboration choice, not a configuration bit; the shift-register
+    // width changes only because the generated image width changes.
+    parameter GEOMETRIC = 0;
+
     // Registered-feedback sequential mode.  Passed through to fpga_fabric:
     // every tile output is registered in a routing tap, any tap is selectable
     // (no feed-forward mask / sparse window), and one clock advances one tap
@@ -78,9 +85,18 @@ module fpga_fabric_serial (
     localparam NTILES = `FABRIC_NTILES(ROWS, COLS);
     localparam SEL_W = `FABRIC_SEL_W(N_IN, ROWS, COLS);
     localparam EFF_SPARSE = (SPARSE && !REG_FEEDBACK);
-    localparam IN_SEL_W = `FABRIC_INPUT_SEL_W(N_IN, ROWS, COLS, EFF_SPARSE, WINDOW);
-    localparam TILE_CFG_W = `FABRIC_TILE_CFG_W_MODE(N_IN, ROWS, COLS, EFF_SPARSE, WINDOW);
-    localparam CONFIG_W = `FABRIC_CONFIG_W_MODE(N_IN, ROWS, COLS, N_OUT, EFF_SPARSE, WINDOW);
+    localparam GEO_ACTIVE = (SPARSE && GEOMETRIC && !REG_FEEDBACK);
+
+    // Same constant snake-grid helpers and width formulas as fpga_fabric.v.
+    `include "fabric_geometry.vh"
+
+    localparam GEO_MAX_CAND = GEO_ACTIVE ? fabric_geo_max_count(0) : 0;
+    localparam GEO_IN_SEL_W = `FABRIC_GEO_IN_SEL_W(N_IN, GEO_MAX_CAND);
+    localparam IN_SEL_W = !EFF_SPARSE
+        ? `FABRIC_SEL_W(N_IN, ROWS, COLS)
+        : (GEO_ACTIVE ? GEO_IN_SEL_W : `FABRIC_SPARSE_IN_SEL_W(N_IN, WINDOW));
+    localparam TILE_CFG_W = 17 + 4 * IN_SEL_W;
+    localparam CONFIG_W = NTILES * TILE_CFG_W + N_OUT * SEL_W;
 
     input  wire                 clk;
     input  wire                 rst;
@@ -112,6 +128,7 @@ module fpga_fabric_serial (
         .PIPELINE(PIPELINE),
         .SPARSE(SPARSE),
         .WINDOW(WINDOW),
+        .GEOMETRIC(GEOMETRIC),
         .REG_FEEDBACK(REG_FEEDBACK)
     ) u_fabric (
         .clk(clk),
