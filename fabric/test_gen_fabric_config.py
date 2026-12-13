@@ -31,6 +31,8 @@ SPEC8_8X8_PATH = HERE / "specs" / "adder8_8x8_sparse.json"
 SPEC_SPARSE_PIPE_PATH = HERE / "specs" / "adder_2x2_sparse_pipe.json"
 SPEC4_SPARSE_PIPE_PATH = HERE / "specs" / "adder4_4x4_sparse_pipe.json"
 SPEC8_8X4_SPARSE_PIPE_PATH = HERE / "specs" / "adder8_8x4_sparse_pipe.json"
+SPEC4_REGFB_COUNTER_PATH = HERE / "specs" / "counter4_4x4_regfb.json"
+SPEC4_REGFB_FSM_PATH = HERE / "specs" / "fsm3_4x4_regfb.json"
 
 
 def load_spec() -> dict:
@@ -83,6 +85,14 @@ def load_spec4_sparse_pipe() -> dict:
 
 def load_spec8_8x4_sparse_pipe() -> dict:
     return json.loads(SPEC8_8X4_SPARSE_PIPE_PATH.read_text())
+
+
+def load_spec4_regfb_counter() -> dict:
+    return json.loads(SPEC4_REGFB_COUNTER_PATH.read_text())
+
+
+def load_spec4_regfb_fsm() -> dict:
+    return json.loads(SPEC4_REGFB_FSM_PATH.read_text())
 
 
 def combinational_eval(plan: dict, ext_values: dict[str, int]) -> dict[str, int]:
@@ -159,6 +169,51 @@ def eval_sparse_ordered(plan: dict, ext_values: dict[str, int]) -> list[int]:
         tile_vals.append((field["lut"] >> index) & 1)
     pool = ext + tile_vals + [0, 1]
     return [pool[sel] for sel in decoded["output_selects"]]
+
+
+def regfb_cycle(plan: dict, cycles: int, ext_values: dict[str, int] | None = None) -> list[dict[str, int]]:
+    """Evaluate a REG_FEEDBACK image cycle by cycle.
+
+    Models ``fpga_fabric.v`` with ``REG_FEEDBACK=1``: the taps start at zero
+    after synchronous reset, the external outputs read the current taps, and
+    each clock replaces the taps with the tile LUT outputs computed from the
+    current taps and external inputs.  ``history[0]`` is the post-reset state;
+    ``history[i]`` is the state after ``i`` clock edges.
+    """
+    layout = plan["layout"]
+    decoded = g.decode_config(plan, plan["config"])
+    ext = [
+        (ext_values or {}).get(name, 0) for name in plan["inputs"]
+    ]
+    ntiles = layout["ntiles"]
+    pool_slots = layout["pool_slots"]
+    taps = [0] * ntiles
+    history: list[dict[str, int]] = []
+
+    for _ in range(cycles + 1):
+        pool = list(ext) + list(taps) + [0, 1]
+        pool.extend([0] * (pool_slots - len(pool)))
+        history.append(
+            {
+                name: pool[sel]
+                for name, sel in zip(plan["outputs"], decoded["output_selects"])
+            }
+        )
+
+        next_taps = []
+        for t in range(ntiles):
+            field = decoded["tiles"][t]
+            if field["ff"]:
+                raise AssertionError(
+                    "regfb_cycle expects state in the taps, not cfg[16] tile FFs"
+                )
+            index = 0
+            for k, sel in enumerate(field["selects"]):
+                index |= (pool[sel] & 1) << k
+            next_taps.append((field["lut"] >> index) & 1)
+        taps = next_taps
+
+    return history
 
 
 def adder8_inputs(value: int) -> tuple[dict[str, int], int]:
@@ -993,6 +1048,173 @@ class Adder8ScaleTests(unittest.TestCase):
         self.assertIn("localparam integer FABRIC_CONFIG_W = 1238;", header)
         self.assertIn("localparam integer FABRIC_ROUTING_SPARSE = 1;", header)
         self.assertIn("localparam integer FABRIC_IMG_LATENCY = 0;", header)
+
+
+class RegisteredFeedbackTests(unittest.TestCase):
+    """REG_FEEDBACK=1: registered taps, dense pool, cyclic netlists allowed."""
+
+    def test_counter_layout_and_truth_tables(self):
+        plan = g.build_config(load_spec4_regfb_counter())
+        layout = plan["layout"]
+        self.assertTrue(plan["reg_feedback"])
+        self.assertFalse(plan["sparse"])
+        self.assertFalse(plan["pipeline"])
+        self.assertEqual(plan["routing"], "reg_feedback")
+        self.assertIsNone(plan["latency"])
+        self.assertEqual(layout["ntiles"], 16)
+        self.assertEqual(layout["sel_w"], 5)
+        self.assertEqual(layout["pool_n"], 1 + 16 + 2)
+        self.assertEqual(layout["tile_cfg_w"], 37)
+        # Dense layout, N_OUT=4: 16*37 + 4*5.
+        self.assertEqual(layout["config_w"], 612)
+        decoded = g.decode_config(plan, plan["config"])
+        self.assertEqual(
+            [t["lut"] for t in decoded["tiles"][:4]],
+            [0x5555, 0x6666, 0x7878, 0x7F80],
+        )
+        self.assertEqual([t["ff"] for t in decoded["tiles"][:4]], [0, 0, 0, 0])
+        self.assertEqual(
+            [t["selects"][:4] for t in decoded["tiles"][:4]],
+            [
+                [1, 17, 17, 17],  # q0, zero
+                [1, 2, 17, 17],   # q0, q1, zero
+                [1, 2, 3, 17],    # q0, q1, q2, zero
+                [1, 2, 3, 4],     # q0, q1, q2, q3
+            ],
+        )
+        self.assertEqual(decoded["output_selects"], [1, 2, 3, 4])
+
+    def test_counter_cycle_by_cycle_oracle(self):
+        plan = g.build_config(load_spec4_regfb_counter())
+        history = regfb_cycle(plan, 20)
+        for cycle, out in enumerate(history):
+            value = (
+                out["q0"]
+                | (out["q1"] << 1)
+                | (out["q2"] << 2)
+                | (out["q3"] << 3)
+            )
+            self.assertEqual(value, cycle & 0xF, msg=f"cycle={cycle}")
+        # It wraps through zero after 16 updates and never stalls.
+        self.assertEqual([sum(out.values()) for out in history[15:19]], [4, 0, 1, 1])
+
+    def test_fsm_layout_and_truth_tables(self):
+        plan = g.build_config(load_spec4_regfb_fsm())
+        layout = plan["layout"]
+        self.assertTrue(plan["reg_feedback"])
+        self.assertEqual(layout["sel_w"], 5)
+        # Dense layout, N_OUT=2: 16*37 + 2*5.
+        self.assertEqual(layout["config_w"], 602)
+        decoded = g.decode_config(plan, plan["config"])
+        self.assertEqual(
+            [t["lut"] for t in decoded["tiles"][:2]], [0x1111, 0x2222]
+        )
+        self.assertEqual(
+            [t["selects"][:4] for t in decoded["tiles"][:2]],
+            [[1, 2, 17, 17], [1, 2, 17, 17]],
+        )
+        self.assertEqual(decoded["output_selects"], [1, 2])
+
+    def test_fsm_cycle_by_cycle_oracle(self):
+        plan = g.build_config(load_spec4_regfb_fsm())
+        history = regfb_cycle(plan, 9)
+        states = [
+            out["state0"] | (out["state1"] << 1) for out in history
+        ]
+        self.assertEqual(states, [0, 1, 2, 0, 1, 2, 0, 1, 2, 0])
+        self.assertNotIn(3, states, "mod-3 FSM must never enter the 11 state")
+
+    def test_cli_flag_matches_spec_field(self):
+        from_spec = g.build_config(load_spec4_regfb_counter())
+        spec = load_spec4_regfb_counter()
+        spec.pop("reg_feedback")
+        from_flag = g.build_config(spec, reg_feedback=True)
+        self.assertEqual(from_flag["config"], from_spec["config"])
+        self.assertEqual(
+            from_flag["layout"]["config_w"], from_spec["layout"]["config_w"]
+        )
+
+    def test_reg_feedback_accepts_cycle_that_default_rejects(self):
+        spec = {
+            "name": "selfloop",
+            "rows": 2,
+            "cols": 2,
+            "inputs": ["a"],
+            "outputs": ["o"],
+            "tiles": [
+                {"name": "t0", "inputs": ["t0", "a", "zero", "zero"], "lut": "0x5555"},
+                {"name": "t1", "inputs": ["t1", "a", "zero", "zero"], "lut": "0x5555"},
+                {"name": "t2", "inputs": ["zero", "zero", "zero", "zero"], "lut": "0x0000"},
+                {"name": "t3", "inputs": ["zero", "zero", "zero", "zero"], "lut": "0x0000"},
+            ],
+            "output_select": ["t0"],
+        }
+        with self.assertRaises(g.ConfigError):
+            g.build_config(spec)
+        plan = g.build_config(spec, reg_feedback=True)
+        self.assertTrue(plan["reg_feedback"])
+        self.assertIsNone(plan["latency"])
+        layout = g.fabric_layout(1, 2, 2, 1)
+        self.assertEqual(plan["layout"]["config_w"], layout["config_w"])
+
+    def test_reg_feedback_rejects_sparse(self):
+        with self.assertRaises(g.ConfigError):
+            g.build_config(load_spec4_regfb_counter(), sparse=True)
+        spec = load_spec4_regfb_fsm()
+        spec["sparse"] = True
+        with self.assertRaises(g.ConfigError):
+            g.build_config(spec)
+
+    def test_reg_feedback_rejects_bad_field(self):
+        for bad in ("yes", 1, None):
+            with self.subTest(bad=bad):
+                spec = load_spec4_regfb_counter()
+                spec["reg_feedback"] = bad
+                with self.assertRaises(g.ConfigError):
+                    g.build_config(spec)
+
+    def test_reg_feedback_supersedes_pipeline(self):
+        plan = g.build_config(load_spec4_regfb_counter(), pipeline=True)
+        self.assertTrue(plan["reg_feedback"])
+        self.assertFalse(plan["pipeline"])
+        self.assertIsNone(plan["pipe_latency"])
+        self.assertIsNone(plan["output_latency"])
+
+    def test_reg_feedback_header_and_bitstream(self):
+        plan = g.build_config(load_spec4_regfb_counter())
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = g.write_outputs(
+                plan, Path(tmp), str(SPEC4_REGFB_COUNTER_PATH)
+            )
+            header = paths["vh"].read_text()
+            self.assertIn("localparam integer FABRIC_REG_FEEDBACK = 1;", header)
+            self.assertIn("localparam integer FABRIC_SEQ_PERIOD = 1;", header)
+            self.assertIn("localparam integer FABRIC_ROUTING_SPARSE = 0;", header)
+            self.assertIn("localparam integer FABRIC_CONFIG_W = 612;", header)
+            self.assertIn("localparam integer FABRIC_IMG_LATENCY = -1;", header)
+            self.assertIn("localparam integer FABRIC_PIPELINE_ROUTING = 0;", header)
+            map_text = paths["map"].read_text()
+            self.assertIn("routing:    registered feedback (REG_FEEDBACK=1", map_text)
+            self.assertIn("route pipe: registered (REG_FEEDBACK=1", map_text)
+            lines = paths["bits"].read_text().splitlines()
+            self.assertEqual(len(lines), 612)
+            self.assertEqual(int("".join(reversed(lines)), 2), plan["config"])
+
+    def test_dense_config_is_bit_identical_with_or_without_reg_feedback(self):
+        # A feed-forward spec builds the same dense image whether the mode is
+        # selected by the spec field or the CLI flag; only elaboration changes.
+        spec = load_spec4()
+        base = g.build_config(spec)
+        regfb = g.build_config(spec, reg_feedback=True)
+        self.assertFalse(base["reg_feedback"])
+        self.assertTrue(regfb["reg_feedback"])
+        self.assertEqual(base["config"], regfb["config"])
+        self.assertEqual(base["layout"]["config_w"], regfb["layout"]["config_w"])
+
+    def test_default_header_reports_no_reg_feedback(self):
+        header = g.format_header(g.build_config(load_spec()), "<test>")
+        self.assertIn("localparam integer FABRIC_REG_FEEDBACK = 0;", header)
+        self.assertIn("localparam integer FABRIC_SEQ_PERIOD = 0;", header)
 
 
 class ValidationTests(unittest.TestCase):

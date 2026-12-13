@@ -115,11 +115,13 @@ if [ "$SELF_CHECK" = 1 ]; then
         "$ROOT/fabric/fpga_fabric_adder_top.v" \
         "$ROOT/fabric/fpga_fabric_adder_rt_top.v" \
         "$ROOT/fabric/fpga_fabric_pipe_top.v" \
+        "$ROOT/fabric/fpga_fabric_regfb_top.v" \
         "$ROOT/fabric/tb_fpga_fabric.v" \
         "$ROOT/fabric/tb_fpga_fabric_serial.v" \
         "$ROOT/fabric/tb_fpga_fabric_sparse_serial.v" \
         "$ROOT/fabric/tb_fpga_fabric_sparse_pipe_serial.v" \
         "$ROOT/fabric/tb_fpga_fabric_adder8_serial.v" \
+        "$ROOT/fabric/tb_fpga_fabric_regfb_serial.v" \
         "$ROOT/fabric/tb_fpga_fabric_pipe.v" \
         "$ROOT/fabric/tb_fpga_fabric_pipe_route.v" \
         "$ROOT/fabric/gen_fabric_config.py" \
@@ -137,6 +139,8 @@ if [ "$SELF_CHECK" = 1 ]; then
         "$ROOT/fabric/specs/adder_2x2_sparse_pipe.json" \
         "$ROOT/fabric/specs/adder4_4x4_sparse_pipe.json" \
         "$ROOT/fabric/specs/adder8_8x4_sparse_pipe.json" \
+        "$ROOT/fabric/specs/counter4_4x4_regfb.json" \
+        "$ROOT/fabric/specs/fsm3_4x4_regfb.json" \
         "$ROOT/fabric/synth_fabric.sh" \
         "$ROOT/fabric/pnr_fabric.sh" \
         "$ROOT/fabric/pnr_fabric.pcf" \
@@ -148,6 +152,7 @@ if [ "$SELF_CHECK" = 1 ]; then
         "$ROOT/fpga_fabric_sparse_demo.sh" \
         "$ROOT/fpga_fabric_sparse_pipe_demo.sh" \
         "$ROOT/fpga_fabric_scale_demo.sh" \
+        "$ROOT/fpga_fabric_regfb_demo.sh" \
         "$ROOT/synth_tile.sh" \
         "$ROOT/synth_compare.sh" \
         "$ROOT/pnr_ice40.sh" \
@@ -296,6 +301,8 @@ if command -v "$IVERILOG" >/dev/null 2>&1; then
         bash "$ROOT/fpga_fabric_sparse_pipe_demo.sh"
     run "LUT-level fabric 8-bit adder scale, 8x4+8x8 (iverilog+vvp)" \
         bash "$ROOT/fpga_fabric_scale_demo.sh"
+    run "LUT-level fabric registered feedback, counter+FSM (iverilog+vvp)" \
+        bash "$ROOT/fpga_fabric_regfb_demo.sh"
     run "assembly builder (node_bf16 board, vvp)" python3 "$ROOT/implementations/build_asm.py" "$ROOT/implementations/boards/node_bf16.json"
     run "assembly builder (node_int8 board, vvp)" python3 "$ROOT/implementations/build_asm.py" "$ROOT/implementations/boards/node_int8.json"
     run "assembly builder (node_ternary board, vvp)" python3 "$ROOT/implementations/build_asm.py" "$ROOT/implementations/boards/node_ternary.json"

@@ -77,6 +77,20 @@ non-routed-pipelined build.  The header emits ``FABRIC_PIPELINE_ROUTING``,
 ``FABRIC_IMG_PIPE_LATENCY``, ``FABRIC_PIPE_OUTPUT_LATENCY``, and
 ``FABRIC_OUT_PIPE_LAT_<o>``.  For the 2x2/4x4 adder specs the routing-pipeline
 latency is 2/4 with per-output 1,2,2 / 1,2,3,4,4.
+
+Registered feedback (``--reg-feedback`` or ``"reg_feedback": true``) selects
+the ``REG_FEEDBACK=1`` elaboration: every tile output is captured by a routing
+tap (``tap_q[t] <= tile_out[t]``, synchronous reset) and the pool's tile slots
+are driven by those taps.  A tile input may then select any tap, including its
+own and higher-index taps, so the netlist may contain cycles.  One clock
+advances one tap update and the state lives in the taps, not in ``cfg[16]``.
+This mode reuses the dense pool layout, so ``CONFIG_W`` and the packed image
+match the dense (``SPARSE=0``) layout; it ignores ``SPARSE`` and supersedes
+``PIPELINE`` (the routing is already registered).  The generator rejects a
+sparse request in this mode and accepts cyclic netlists, which are rejected
+otherwise.  The header emits ``FABRIC_REG_FEEDBACK=1`` and
+``FABRIC_SEQ_PERIOD=1``; cyclic images report ``FABRIC_IMG_LATENCY=-1`` because
+there is no fixed input-to-output latency.
 """
 
 from __future__ import annotations
@@ -393,6 +407,7 @@ def normalize_spec(
     pipeline: bool = False,
     sparse: bool = False,
     window: int = 4,
+    reg_feedback: bool = False,
 ) -> dict:
     """Validate and normalize a JSON fabric spec.
 
@@ -411,6 +426,13 @@ def normalize_spec(
     routing-pipelined fabric variant for latency accounting.  It does not
     change the packed image: the routing registers are an elaboration choice
     (``fpga_fabric.v`` parameter ``PIPELINE``), not configuration bits.
+
+    ``reg_feedback=True`` (or ``"reg_feedback": true`` in the spec) selects the
+    registered-feedback sequential elaboration: every tile output enters the
+    pool through a tap register, so tile-graph cycles are legal, any tap is
+    selectable, and the sparse window/feed-forward mask does not apply.  It
+    reuses the dense pool layout and supersedes ``pipeline``.  It cannot be
+    combined with ``sparse``.
     """
     if not isinstance(spec, dict):
         raise ConfigError("spec must be a JSON object")
@@ -438,12 +460,28 @@ def normalize_spec(
         raise ConfigError(f"window must be a positive integer, got {spec_window!r}")
     window = spec_window
 
+    reg_feedback_field = spec.get("reg_feedback", False)
+    if not isinstance(reg_feedback_field, bool):
+        raise ConfigError(f"reg_feedback must be a boolean, got {reg_feedback_field!r}")
+    reg_feedback_mode = bool(reg_feedback) or reg_feedback_field
+    if reg_feedback_mode and sparse_mode:
+        raise ConfigError(
+            "registered-feedback routing uses the dense pool; "
+            "do not combine --reg-feedback with --sparse"
+        )
+
     if sparse_mode and not feedforward:
         raise ConfigError(
             "sparse/local routing requires feed-forward ordering; "
             "do not combine --sparse with --no-feedforward"
         )
-    if sparse_mode:
+    if reg_feedback_mode:
+        # The taps are the sequential boundary, so the feed-forward mask and
+        # the local window are both bypassed and the dense pool is used.
+        sparse_mode = False
+        feedforward = False
+        routing = "reg_feedback"
+    elif sparse_mode:
         routing = "sparse"
     elif routing_field == "crossbar":
         feedforward = False
@@ -459,7 +497,9 @@ def normalize_spec(
     pipeline_field = spec.get("pipeline", False)
     if not isinstance(pipeline_field, bool):
         raise ConfigError(f"pipeline must be a boolean, got {pipeline_field!r}")
-    pipeline_mode = bool(pipeline) or pipeline_field
+    # REG_FEEDBACK already registers every tile-to-tile route, so it supersedes
+    # the routing-pipeline elaboration instead of composing with it.
+    pipeline_mode = (bool(pipeline) or pipeline_field) and not reg_feedback_mode
 
     rows = _positive_int(spec.get("rows"), "rows")
     cols = _positive_int(spec.get("cols"), "cols")
@@ -561,17 +601,23 @@ def normalize_spec(
         if src not in pool_index:
             raise ConfigError(f"output_select references unknown source {src!r}; pool is {pool}")
 
-    if feedforward:
-        _check_feedforward(tiles, name_to_tile)
+    if reg_feedback_mode:
+        # Every tile-to-tile path crosses a tap register, so tile-graph cycles
+        # are legal and there is no fixed input-to-output latency.
+        latency, output_latency = None, None
+        pipe_latency, pipe_output_latency = None, None
     else:
-        _check_acyclic(tiles, name_to_tile)
+        if feedforward:
+            _check_feedforward(tiles, name_to_tile)
+        else:
+            _check_acyclic(tiles, name_to_tile)
 
-    latency, output_latency = _compute_latency(tiles, name_to_tile, output_select)
-    pipe_latency, pipe_output_latency = (
-        _compute_latency(tiles, name_to_tile, output_select, pipeline=True)
-        if pipeline_mode
-        else (None, None)
-    )
+        latency, output_latency = _compute_latency(tiles, name_to_tile, output_select)
+        pipe_latency, pipe_output_latency = (
+            _compute_latency(tiles, name_to_tile, output_select, pipeline=True)
+            if pipeline_mode
+            else (None, None)
+        )
 
     layout = fabric_layout(
         len(inputs), rows, cols, len(outputs), sparse=sparse_mode, window=window
@@ -604,6 +650,7 @@ def normalize_spec(
         "sparse": sparse_mode,
         "window": window,
         "feedforward": bool(feedforward),
+        "reg_feedback": reg_feedback_mode,
         "pipeline": pipeline_mode,
         "register_tiles": register_field,
         "register_all": register_all,
@@ -621,10 +668,16 @@ def build_config(
     pipeline: bool = False,
     sparse: bool = False,
     window: int = 4,
+    reg_feedback: bool = False,
 ) -> dict:
     """Return a normalized, laid-out plan including the packed config word."""
     plan = normalize_spec(
-        spec, feedforward=feedforward, pipeline=pipeline, sparse=sparse, window=window
+        spec,
+        feedforward=feedforward,
+        pipeline=pipeline,
+        sparse=sparse,
+        window=window,
+        reg_feedback=reg_feedback,
     )
     layout = plan["layout"]
     sel_w = layout["sel_w"]
@@ -750,6 +803,11 @@ def _pool_desc(plan: dict) -> list[str]:
 
 
 def _routing_desc(plan: dict) -> str:
+    if plan.get("reg_feedback"):
+        return (
+            "registered feedback (REG_FEEDBACK=1; every tile output enters the "
+            "pool through a tap register, any tap selectable, dense pool)"
+        )
     if plan.get("sparse"):
         layout = plan["layout"]
         return (
@@ -775,6 +833,11 @@ def _pipeline_desc(plan: dict) -> str:
 def _latency_desc(plan: dict) -> str:
     latency = plan["latency"]
     out_lat = plan.get("output_latency")
+    if plan.get("reg_feedback"):
+        return (
+            "stateful (REG_FEEDBACK=1; one state update per clock, state held "
+            "in the routing taps; no fixed input-to-output latency)"
+        )
     if latency is None:
         return "unbounded (registered feedback; no fixed input-to-output latency)"
     if latency == 0:
@@ -788,6 +851,11 @@ def _latency_desc(plan: dict) -> str:
 
 
 def _pipeline_route_desc(plan: dict) -> str:
+    if plan.get("reg_feedback"):
+        return (
+            "registered (REG_FEEDBACK=1; one tap register per tile output, "
+            "supersedes PIPELINE)"
+        )
     if not plan.get("pipeline"):
         return "combinational (PIPELINE=0; no routing registers)"
     return (
@@ -797,6 +865,8 @@ def _pipeline_route_desc(plan: dict) -> str:
 
 
 def _pipe_latency_desc(plan: dict) -> str:
+    if plan.get("reg_feedback"):
+        return "not applicable (REG_FEEDBACK=1 already registers every route)"
     if not plan.get("pipeline"):
         return "not requested (generate with --pipeline or \"pipeline\": true)"
     latency = plan.get("pipe_latency")
@@ -902,6 +972,10 @@ def format_header(plan: dict, source: str) -> str:
         f"localparam integer FABRIC_ROUTING_SPARSE = "
         f"{1 if plan.get('sparse') else 0};",
         f"localparam integer FABRIC_ROUTING_WINDOW = {plan.get('window', 4)};",
+        f"localparam integer FABRIC_REG_FEEDBACK = "
+        f"{1 if plan.get('reg_feedback') else 0};",
+        f"localparam integer FABRIC_SEQ_PERIOD = "
+        f"{1 if plan.get('reg_feedback') else 0};",
         f"localparam integer FABRIC_IN_SEL_W = {layout['in_sel_w']};",
         f"localparam integer FABRIC_IN_POOL_N = {layout['in_pool_n']};",
         f"localparam integer FABRIC_IN_SLOTS = {layout['in_slots']};",
@@ -972,6 +1046,9 @@ def summary(plan: dict, paths: dict) -> str:
             if plan.get("sparse")
             else ""
         )
+        + (" (registered feedback, one tap update per clock)"
+           if plan.get("reg_feedback")
+           else "")
         + "\n"
         f"  pipeline: {_pipeline_desc(plan)}\n"
         f"  latency:  {_latency_desc(plan)}\n"
@@ -1031,6 +1108,17 @@ def main(argv=None) -> int:
         default=4,
         help="previous tile outputs visible per tile input in sparse mode (default 4)",
     )
+    parser.add_argument(
+        "--reg-feedback",
+        dest="reg_feedback",
+        action="store_true",
+        default=False,
+        help=(
+            "map onto the registered-feedback sequential fabric (REG_FEEDBACK=1): "
+            "every tile output is a routing tap, any tap is selectable, cycles are "
+            "legal, and the dense pool is used; incompatible with --sparse"
+        ),
+    )
     parser.add_argument("--quiet", action="store_true", help="only print errors")
     args = parser.parse_args(argv)
 
@@ -1043,6 +1131,7 @@ def main(argv=None) -> int:
             pipeline=args.pipeline,
             sparse=args.sparse,
             window=args.window,
+            reg_feedback=args.reg_feedback,
         )
         paths = write_outputs(plan, Path(args.out), str(spec_path))
     except (ConfigError, OSError, json.JSONDecodeError) as exc:

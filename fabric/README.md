@@ -24,11 +24,12 @@ mapping/timing proxies, not board or power measurements.
 | --- | --- |
 | `lut4_ff.v` | 4-input LUT with 16 truth-table bits and an optional registered output |
 | `fabric_layout.vh` | Shared width formulas (`NTILES`, `POOL_N`, `SEL_W`, `TILE_CFG_W`, `CONFIG_W`) included by both fabric modules, so their config widths cannot drift |
-| `fpga_fabric.v` | `ROWS x COLS` LUT4 fabric (default 2x2; 4x4, 8x4, and 8x8 demos): feed-forward tile inputs (`FEEDFORWARD=1`, default) over one source pool; `SPARSE=1` selects a local window of the previous `WINDOW` tiles per input instead of the full pool; parallel config bus + `cfg_load`; `STATIC_CONFIG` fixed-image mode; `PIPELINE=1` registers every tile output in the inter-tile route |
-| `fpga_fabric_serial.v` | Serial-config wrapper: a `CONFIG_W`-bit LSB-first shift register drives `fpga_fabric`'s parallel bus from `cfg_sdata`/`cfg_shift`/`cfg_load`; `PIPELINE`, `SPARSE`, and `WINDOW` pass through to the fabric |
+| `fpga_fabric.v` | `ROWS x COLS` LUT4 fabric (default 2x2; 4x4, 8x4, and 8x8 demos): feed-forward tile inputs (`FEEDFORWARD=1`, default) over one source pool; `SPARSE=1` selects a local window of the previous `WINDOW` tiles per input instead of the full pool; parallel config bus + `cfg_load`; `STATIC_CONFIG` fixed-image mode; `PIPELINE=1` registers every tile output in the inter-tile route; `REG_FEEDBACK=1` registers every tile output in a routing tap and permits cyclic tile graphs |
+| `fpga_fabric_serial.v` | Serial-config wrapper: a `CONFIG_W`-bit LSB-first shift register drives `fpga_fabric`'s parallel bus from `cfg_sdata`/`cfg_shift`/`cfg_load`; `PIPELINE`, `SPARSE`, `WINDOW`, and `REG_FEEDBACK` pass through to the fabric |
 | `fpga_fabric_adder_top.v` | Fixed-config synthesis wrapper for the mapped 2-bit adder (`STATIC_CONFIG=1`); `PIPELINE` parameter passed through |
 | `fpga_fabric_adder_rt_top.v` | Runtime-loadable wrapper for the same image (`STATIC_CONFIG=0`); parameter `FEEDFORWARD` selects the clean or experimental routing, `PIPELINE` selects the routing pipeline |
 | `fpga_fabric_pipe_top.v` | Fixed-config synthesis wrapper for a registered-output image (`STATIC_CONFIG=1`, every tile `cfg[16]=1`); default 2x2, `-DFABRIC_PIPE_4X4` for 4x4 |
+| `fpga_fabric_regfb_top.v` | Fixed-config synthesis wrapper for the registered-feedback sequential images (`STATIC_CONFIG=1`, `REG_FEEDBACK=1`); 4-bit counter by default, `-DFABRIC_REGFB_FSM` for the mod-3 FSM |
 | `specs/adder_2x2.json` | Hand-written netlist spec for the 2-bit ripple-carry adder |
 | `specs/adder4_4x4.json` | Hand-written netlist spec for the 4-bit ripple-carry adder on a 4x4 fabric (8 LUTs used, 8 spare tiles) |
 | `specs/adder_2x2_pipe.json`, `specs/adder4_4x4_pipe.json` | The same netlists with `"register_tiles": true`, so every tile output is registered (latency 2 and 4) |
@@ -37,8 +38,10 @@ mapping/timing proxies, not board or power measurements.
 | `specs/adder8_8x4_sparse.json` | Hand-written netlist for an 8-bit ripple-carry adder on an 8x4 (32-tile) fabric with sparse/local routing (`window 4`); 16 tiles used, 16 spare, 1238-bit image |
 | `specs/adder8_8x8_sparse.json` | The same 8-bit netlist on an 8x8 (64-tile) fabric; 16 tiles used, 48 spare, 2431-bit image (mapping scale point; does not fit HX8K) |
 | `specs/adder_2x2_sparse_pipe.json`, `specs/adder4_4x4_sparse_pipe.json`, `specs/adder8_8x4_sparse_pipe.json` | The same sparse netlists with `"pipeline": true`: `SPARSE=1` + `PIPELINE=1`, route latency 2/4/8. The packed image is bit-identical to the plain sparse specs (route registers are elaboration, not config) |
-| `gen_fabric_config.py` | Packs a spec into a `.vh` localparam header, `.hex` image, `.map.txt` comment map, and a LSB-first `bitstream.hex`; validates fields, feed-forward/cycle constraints, and sparse local-pool sources; computes image and per-output latency for both the `cfg[16]` and routing-pipeline variants (`--pipeline`); supports `--sparse`/`--window` and `"routing"`/`"sparse"`/`"window"` spec fields |
-| `test_gen_fabric_config.py` | Generator unit tests: widths, pool order, hand fields, exhaustive equivalence (32-vector 2x2 and 512-vector 4x4), 8-bit scale layouts/equivalence, bitstream order, feed-forward rejection, experimental-cycle handling, registered-tile/pipeline/latency cases, routing-pipeline/image-identity/latency cases, sparse layout/local-pool/equivalence/rejection cases, and combined sparse+pipeline image-identity/latency/header cases |
+| `specs/counter4_4x4_regfb.json` | Four-bit free-running binary counter on a 4x4 fabric with `"reg_feedback": true`; the tile taps are the state, 612-bit dense image |
+| `specs/fsm3_4x4_regfb.json` | Two-bit mod-3 FSM (state 00 -> 10 -> 01 -> 00) on a 4x4 fabric with `"reg_feedback": true`; 602-bit dense image |
+| `gen_fabric_config.py` | Packs a spec into a `.vh` localparam header, `.hex` image, `.map.txt` comment map, and a LSB-first `bitstream.hex`; validates fields, feed-forward/cycle constraints, and sparse local-pool sources; computes image and per-output latency for both the `cfg[16]` and routing-pipeline variants (`--pipeline`); supports `--sparse`/`--window` and `"routing"`/`"sparse"`/`"window"` spec fields; `--reg-feedback`/`"reg_feedback"` selects the dense registered-feedback mode and accepts cyclic netlists |
+| `test_gen_fabric_config.py` | Generator unit tests: widths, pool order, hand fields, exhaustive equivalence (32-vector 2x2 and 512-vector 4x4), 8-bit scale layouts/equivalence, bitstream order, feed-forward rejection, experimental-cycle handling, registered-tile/pipeline/latency cases, routing-pipeline/image-identity/latency cases, sparse layout/local-pool/equivalence/rejection cases, combined sparse+pipeline image-identity/latency/header cases, and registered-feedback width/truth-table/cycle-by-cycle-oracle/header cases |
 | `tb_fpga_fabric.v` | Self-checking bench: loads the generated config, exhaustively checks all 32 adder inputs against an integer oracle, checks the fixed-config instance, and checks the LUT4+FF combinational/registered/reset modes |
 | `tb_fpga_fabric_serial.v` | Self-checking serial bench: shifts `bitstream.hex` in LSB-first, pulses `cfg_load`, and checks 32/32 vectors (2x2) or 512/512 vectors (4x4, compile-time `ADDER4`) |
 | `tb_fpga_fabric_sparse_serial.v` | Self-checking sparse-routing serial bench: instantiates `SPARSE=1` with the generated window, shifts the sparse bitstream, and checks 32/32 vectors (2x2) or 512/512 vectors (4x4) |
@@ -46,8 +49,9 @@ mapping/timing proxies, not board or power measurements.
 | `tb_fpga_fabric_sparse_pipe_serial.v` | Self-checking combined bench: `SPARSE=1` + `PIPELINE=1`, checks 32/32 (2x2, latency 2), 512/512 (4x4, latency 4), and 131072/131072 (8x4, latency 8) vectors, and requires a pre-latency observation for every nonzero-latency output |
 | `tb_fpga_fabric_pipe.v` | Self-checking bench for a registered-output image: shifts the pipe bitstream in, checks every vector at each output's generated latency, and counts the cases where the latency is actually required |
 | `tb_fpga_fabric_pipe_route.v` | Self-checking bench for the `PIPELINE=1` routing pipeline: shifts the same plain image in, waits the computed route latency, checks the pre-edge state and post-latency hold, and requires pre-latency observations for every output (no combinational bypass) |
-| `synth_fabric.sh` | Yosys iCE40 mapping rows for the configured designs (combinational and registered-output), the feed-forward runtime fabric, the experimental full crossbar, the 2x2/4x4 serial wrappers (both images), the 2x2/4x4 routing-pipelined serial wrappers, the 2x2/4x4/8x4/8x8 sparse/local serial wrappers, and the 2x2/4x4/8x4 sparse+pipeline wrappers |
-| `pnr_fabric.sh` | nextpnr-ice40 + icepack route on HX8K for the runtime feed-forward fabric, the fixed adder, the registered-output configured images, the 2x2/4x4 serial wrappers (both images), the 2x2/4x4 routing-pipelined serial wrappers, the 2x2/4x4/8x4 sparse/local serial wrappers, the 2x2/4x4/8x4 sparse+pipeline wrappers, and an optional measured 8x8 fit probe (`PNM_PNR_SCALE_8X8=1`); optional experimental full-crossbar row |
+| `tb_fpga_fabric_regfb_serial.v` | Self-checking bench for the registered-feedback mode: shifts the counter/FSM bitstream into `REG_FEEDBACK=1`, checks the post-reset all-zero state and then one update per clock (20 counter updates with the wrap, nine FSM updates), and fails on mismatch, stall, or timeout |
+| `synth_fabric.sh` | Yosys iCE40 mapping rows for the configured designs (combinational and registered-output), the feed-forward runtime fabric, the experimental full crossbar, the 2x2/4x4 serial wrappers (both images), the 2x2/4x4 routing-pipelined serial wrappers, the 2x2/4x4/8x4/8x8 sparse/local serial wrappers, the 2x2/4x4/8x4 sparse+pipeline wrappers, and the configured/serial registered-feedback counter/FSM rows |
+| `pnr_fabric.sh` | nextpnr-ice40 + icepack route on HX8K for the runtime feed-forward fabric, the fixed adder, the registered-output configured images, the 2x2/4x4 serial wrappers (both images), the 2x2/4x4 routing-pipelined serial wrappers, the 2x2/4x4/8x4 sparse/local serial wrappers, the 2x2/4x4/8x4 sparse+pipeline wrappers, the configured/serial registered-feedback counter/FSM rows, and an optional measured 8x8 fit probe (`PNM_PNR_SCALE_8X8=1`); optional experimental full-crossbar row |
 | `pnr_fabric.pcf` | HX8K clock constraint for the nextpnr run; board pins intentionally unconstrained |
 
 Run everything from the repository root.
@@ -318,6 +322,59 @@ chain into N pipeline stages. It raises the routed estimate substantially, at
 the cost of one cycle per tile hop. It is not free latency, and it is not a
 throughput or board claim.
 
+### Registered-feedback sequential mode (`REG_FEEDBACK=1`)
+
+`fpga_fabric.v` has a third mode, selected by `REG_FEEDBACK` (default `0`), for
+sequential designs whose tile dependency graph contains cycles. With
+`REG_FEEDBACK=1`:
+
+- every tile output is registered on `posedge clk` into `tap_q[t]`
+  (synchronous reset);
+- the pool's tile-output slots are driven by `tap_q`, not by `tile_out`;
+- a tile input may select any pool source, including its own tap and
+  higher-index taps: the feed-forward mask is disabled and the sparse window is
+  ignored;
+- external inputs and the `zero`/`one` constants remain direct, unregistered
+  pool sources;
+- external outputs are muxes over the same pool, so an output that selects a
+  tile reads the current tap;
+- the **combinational routing graph stays acyclic for every image**, because
+  every tile-to-tile path crosses `tap_q`, even when the tile dependency graph
+  is cyclic;
+- one clock advances one tap update; the state lives in the taps, not in
+  `cfg[16]`.
+
+`REG_FEEDBACK=1` implies registered routing and supersedes `PIPELINE`; `SPARSE`
+is ignored in this mode. It reuses the dense pool layout, so `CONFIG_W`, the
+packed image, and the bitstream match the dense (`SPARSE=0`) spec.
+`REG_FEEDBACK` is an elaboration parameter, not a configuration bit, and the
+default (`0`) keeps every existing image bit-identical.
+
+Reset is the only state initialization: after synchronous reset all taps are
+`0`, and there is no seed or load port. A design must therefore be safe to start
+from the all-zero tap state. The generator accepts cyclic netlists only in this
+mode (`"reg_feedback": true` or `--reg-feedback`); a cyclic netlist is still
+rejected for the combinational and sparse modes. `--reg-feedback` uses the dense
+pool and rejects `--sparse`.
+
+The generated header carries `FABRIC_REG_FEEDBACK=1` and
+`FABRIC_SEQ_PERIOD=1` (one state update per clock). Cyclic images report
+`FABRIC_IMG_LATENCY=-1`, because there is no fixed input-to-output latency.
+
+The checked-in sequential demos are a free-running 4-bit binary counter
+(`counter4_4x4_regfb.json`, 612 config bits) and a two-bit mod-3 FSM
+(`fsm3_4x4_regfb.json`, 602 config bits). They map onto the fixed 4x4 fabric
+with `tile cfg[16]=0`: the taps are the state. The self-checking bench
+`tb_fpga_fabric_regfb_serial.v` checks 20 counter updates (including the wrap
+through zero) and nine FSM updates (three full cycles), and
+`fpga_fabric_regfb_demo.sh` runs both. The measured rows in
+`synth_fabric.sh`/`pnr_fabric.sh` are the fixed folded design and the
+config-blind serial runtime fabric.
+
+This is not a general FSM compiler, placement, or routing flow, and there is no
+board, power, or throughput measurement. The only sequential claim is one state
+update per clock at the routed estimate.
+
 ## Mapped demo: 2-bit ripple-carry adder
 
 Inputs `a0,b0,a1,b1,cin`; outputs `s0,s1,cout`. The four LUTs are:
@@ -553,11 +610,45 @@ still a nextpnr routed estimate for one clock domain, not a board measurement,
 and the frequency gain is paid for in clock edges: an 8-bit 8x4 add now takes
 eight cycles instead of settling combinationally in the same cycle.
 
+nextpnr placement is not deterministic across runs. The 8x4 sparse+pipeline row
+has been observed at 80.2–82.0 MHz (80.21 and 81.99 MHz) with the same
+6113/7680 LC and no loops; treat the figure as an estimate with that spread,
+not a stable single-run result.
+
 The growth is monotone but not linear in tile count: config bits grow with
 `NTILES`, and the serial shift/config registers dominate the DFF count. The
 routed Fmax falls as the input pool/output mux widen and the config-register
 fanout grows. The fixed 2x2 adder's mapping is unchanged, and the default
 `2x2`/`4x4` images and demos are byte-for-byte unchanged.
+
+### Registered-feedback sequential place-and-route
+
+The same HX8K flow on the `REG_FEEDBACK=1` counter/FSM rows. `regfb4counter`
+and `regfb4fsm` are the folded configured designs (`STATIC_CONFIG=1`); the
+serial rows are the config-blind runtime fabric with the tap registers and the
+serial loader. Every row is checked for zero combinational loops.
+
+| Row | Config bits | nextpnr LC | RAM | `SB_IO` | `SB_GB` | Routed Fmax | Loops |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| configured counter (`regfb4counter`) | 612 | 12/7680 (0%) | 0/32 | 23/206 | 1/8 | **217.11 MHz** | none |
+| configured mod-3 FSM (`regfb4fsm`) | 602 | 6/7680 (0%) | 0/32 | 21/206 | 1/8 | **379.94 MHz** | none |
+| regfb dense shape runtime (`serial4rfb`) | 617 | 3235/7680 (42%) | 0/32 | 19/206 | 4/8 | 70.44 MHz | none |
+| regfb counter runtime (`serial4rc`) | 612 | 2656/7680 (34%) | 0/32 | 10/206 | 4/8 | 72.95 MHz | none |
+| regfb mod-3 FSM runtime (`serial4rf`) | 602 | 2602/7680 (33%) | 0/32 | 8/206 | 4/8 | 69.98 MHz | none |
+
+The folded rows are tiny because the constant image collapses; the 16 tap
+registers are the only live state, so their Fmax is a register-to-register
+number, not a fabric estimate. The serial runtime rows are the meaningful
+fabric numbers: **70.44/72.95/69.98 MHz** with 16 tap registers, versus
+**6.36 MHz** for the plain combinational 4x4 serial row and **74.29 MHz** for the
+routing-pipeline row. The Fmax deltas between the counter, FSM, and dense shapes
+are elaboration-shape and IO-placement effects, not a property of the state
+encoding.
+
+This is the quantitative form of the mode's single sequential claim: one state
+update per clock at the nextpnr routed estimate. It is not a board, power, or
+throughput measurement, and the folded/configured rows are mapping proxies for
+one design, not a general FSM synthesis result.
 
 ## Generator / spec
 
@@ -578,6 +669,7 @@ Verilog compiler. A JSON spec has:
 | `routing` | Optional: `"feedforward"` (default), `"crossbar"` (experimental), or `"sparse"` (`SPARSE=1`) |
 | `sparse` | Optional boolean alternative to `"routing": "sparse"` |
 | `window` | Optional positive integer (default 4): number of previous tiles visible per tile input in sparse mode |
+| `reg_feedback` | Optional boolean (default false): `true` selects the `REG_FEEDBACK=1` registered-feedback mode. Reuses the dense pool, permits cyclic tile graphs, ignores `SPARSE`, and supersedes `pipeline`. |
 
 `lut` may be an integer `0..0xffff`, a hex string such as `"0x9696"`, or a
 16-entry list of 0/1 values in index order 0..15. Source names may be an
@@ -604,6 +696,14 @@ feed-forward contract; combining it with `--no-feedforward` is an error.
 generator instead rejects combinational cycles through unregistered tiles (a
 registered output breaks the path), matching `FEEDFORWARD=0`; that mode is not
 P&R-clean.
+
+`--reg-feedback` (equivalently `"reg_feedback": true`) selects the registered
+feedback sequential mode. Every tile output is a routing tap, so a tile may
+reference its own or a higher-index tile and the generator accepts a cyclic
+netlist in this mode. It uses the dense pool layout, rejects `--sparse`, ignores
+`--window`, and supersedes `--pipeline`. Existing non-cyclic consumers are
+unaffected: the same dense spec packs to the same bits whether the mode is
+selected by the flag or the spec field.
 
 Outputs for `--out DIR`:
 
@@ -649,6 +749,19 @@ python3 fabric/gen_fabric_config.py \
 #     --spec fabric/specs/adder_2x2.json --out /tmp/fabric_cfg_sparse2
 ```
 
+Generate the registered-feedback sequential images (dense 4x4 pool; the counter
+is 612 bits, the FSM 602 bits):
+
+```sh
+python3 fabric/gen_fabric_config.py \
+  --spec fabric/specs/counter4_4x4_regfb.json --out /tmp/fabric_cfg_regfb_counter
+python3 fabric/gen_fabric_config.py \
+  --spec fabric/specs/fsm3_4x4_regfb.json --out /tmp/fabric_cfg_regfb_fsm
+# equivalently, on a dense spec with no "reg_feedback" field:
+#   python3 fabric/gen_fabric_config.py --reg-feedback \
+#     --spec fabric/specs/adder4_4x4.json --out /tmp/fabric_cfg_regfb_dense
+```
+
 The checked-in adder spec is already feed-forward clean (`T0,T1` feed `T2,T3`,
 all index-increasing). Its packed image is unchanged by the contract:
 `144'h875963274744b1925a5a5041d1d128209696`, also under
@@ -662,7 +775,7 @@ all index-increasing). Its packed image is unchanged by the contract:
 python3 -m unittest discover -s fabric -p 'test_gen_fabric_config.py' -v
 ```
 
-77 tests cover the default 2x2 widths (`CONFIG_W=144`), the 4x4 widths
+89 tests cover the default 2x2 widths (`CONFIG_W=144`), the 4x4 widths
 (`CONFIG_W=617`), the 8x4/8x8 sparse scale widths (`CONFIG_W=1238`/`2431`),
 pool order, LUT parsing, the hand-mapped tile fields, an
 exhaustive Python evaluation of the packed image over all 32 input vectors (2x2)
@@ -704,6 +817,15 @@ per-output `1/2/2` (2x2) and latency 4 with `1/2/3/4/4` (4x4), the
 `cfg[16]` tile FF, the header/map localparams, the non-routed `-1` marker, and
 rejection of a non-boolean `pipeline` field.
 
+The registered-feedback tests check the counter/FSM widths (`CONFIG_W=612`/`602`),
+the dense layout and pool indices, the four counter and two FSM truth tables,
+a cycle-by-cycle Python oracle for both images (20 counter updates including
+the wrap, nine FSM updates over three cycles), acceptance of a cyclic netlist
+only under `reg_feedback`, rejection of `--sparse`, rejection of a non-boolean
+field, `pipeline` being superseded, the `FABRIC_REG_FEEDBACK=1` /
+`FABRIC_SEQ_PERIOD=1` / `FABRIC_IMG_LATENCY=-1` header fields, the 612/602-bit
+bitstreams, and bit-identical dense config with and without the mode.
+
 ### Self-checking simulation
 
 ```sh
@@ -714,6 +836,7 @@ bash fpga_fabric_pipe_route_demo.sh
 bash fpga_fabric_sparse_demo.sh
 bash fpga_fabric_sparse_pipe_demo.sh
 bash fpga_fabric_scale_demo.sh
+bash fpga_fabric_regfb_demo.sh
 ```
 
 The first script generates the 2x2 image, compiles with `iverilog -g2005`, runs
@@ -764,6 +887,14 @@ The seventh script loads the 8-bit adder scale images and runs
 (1238-bit, fits HX8K) and 8x8 (2431-bit, does not fit) sparse fabric. Both are
 combinational (latency 0); the 8x8 run is a simulation/mapping scale point.
 
+The eighth script generates the registered-feedback counter/FSM images, shifts
+each bitstream into `fpga_fabric_serial` with `REG_FEEDBACK=1`, and runs
+`tb_fpga_fabric_regfb_serial.v`. It checks the post-reset all-zero state and then
+one state per clock: 20 counter updates (including the wrap through zero) and
+nine FSM updates (three full cycles). The bench fails on a mismatch, a
+stall/lockup (two equal consecutive states), or a timeout. The PASS lines are
+distinct from every combinational/pipeline bench.
+
 Measured PASS lines in this checkout:
 
 ```text
@@ -782,6 +913,8 @@ Measured PASS lines in this checkout:
 *** SPARSE ROUTING-PIPELINED SERIAL 8x4 8-BIT ADDER TEST PASSED (131072/131072 vectors, max-latency=8, proofs=430750, 6029312 checks, config=1238 bits, window=4, LSB-first) ***
 *** SPARSE SERIAL BITSTREAM 8x4 8-BIT ADDER TEST PASSED (131072/131072 vectors, 1179648 checks, config=1238 bits, window=4, latency=0, sim-cycles=27456, LSB-first) ***
 *** SPARSE SERIAL BITSTREAM 8x8 8-BIT ADDER TEST PASSED (131072/131072 vectors, 1179648 checks, config=2431 bits, window=4, latency=0, sim-cycles=28649, LSB-first) ***
+*** REGISTERED-FEEDBACK 4x4 4-BIT COUNTER TEST PASSED (20 updates, 21 checks, config=612 bits, LSB-first) ***
+*** REGISTERED-FEEDBACK 4x4 MOD-3 FSM TEST PASSED (9 updates, 10 checks, config=602 bits, LSB-first) ***
 ```
 
 `448` = 32 vectors × 7 checked bits × 2 fabric instances (runtime-load and
@@ -850,6 +983,11 @@ tables above.
 | 4x4 serial runtime, routing-pipelined (`PIPELINE=1`) | **2785** (2802 incl. 17 `$scopeinfo`) | **1519** | **1266** | 0 | 0 |
 | 2x2 serial runtime, sparse/local (`SPARSE=1`, `WINDOW=4`) | **509** (514 incl. 5 `$scopeinfo`) | **217** | **292** | 0 | 0 |
 | 4x4 serial runtime, sparse/local (`SPARSE=1`, `WINDOW=4`) | **2297** (2314 incl. 17 `$scopeinfo`) | **1175** | **1122** | 0 | 0 |
+| configured regfb 4x4 counter, `STATIC_CONFIG=1`, `REG_FEEDBACK=1` | **10** (27 incl. 17 `$scopeinfo`) | **6** | **4** | 0 | 0 |
+| configured regfb 4x4 mod-3 FSM, `STATIC_CONFIG=1`, `REG_FEEDBACK=1` | **4** (21 incl. 17 `$scopeinfo`) | **2** | **2** | 0 | 0 |
+| 4x4 serial runtime, regfb dense shape, 617-bit | **3249** (3266 incl. 17 `$scopeinfo`) | **1983** | **1266** | 0 | 0 |
+| 4x4 serial runtime, regfb counter, 612-bit | **2670** (2687 incl. 17 `$scopeinfo`) | **1414** | **1256** | 0 | 0 |
+| 4x4 serial runtime, regfb mod-3 FSM, 602-bit | **2616** (2633 incl. 17 `$scopeinfo`) | **1380** | **1236** | 0 | 0 |
 
 The configured pipelined rows are the constant-folded images with `cfg[16]=1`:
 the 2x2 image keeps 4 `SB_DFFSR` tile registers (10 `SB_LUT4`), and the 4x4 image
@@ -872,6 +1010,18 @@ The 4x4 sparse row is **2297 cells / 1175 `SB_LUT4` / 1122 DFF** versus
 selects replace the 5-bit full-pool selects, and the shift register shrinks from
 617 to 553 bits. `SB_CARRY` and `SB_RAM40_4K` stay 0. This is a pre-place-and-
 route mapping proxy, not a timing or power result.
+
+The registered-feedback rows split into the folded sequential design and the
+config-blind runtime fabric. The configured counter folds to **10 cells / 6
+`SB_LUT4` / 4 `SB_DFFSR`**: the four state bits (the tap registers) survive and
+the 612-bit config constant-folds away. The configured FSM folds to **4 cells /
+2 `SB_LUT4` / 2 `SB_DFFSR`** for the same reason. The serial runtime rows keep
+the whole programmable fabric plus the loader: the 617-bit dense shape is
+**3249 cells / 1983 `SB_LUT4` / 1266 DFF** versus **2769 / 1519 / 1250** for the
+plain 4x4 serial row (the extra LUTs are the tap-registered tile-output pool
+slots; there are 16 tap `SB_DFFSR` on top of the config registers). The 612-bit
+counter and 602-bit FSM shapes are smaller only because they have fewer external
+inputs and outputs: **2670 / 1414 / 1256** and **2616 / 1380 / 1236**.
 
 The runtime fabric row's 148 DFFs are 144 `SB_DFFESR` config-register bits plus
 4 `SB_DFFSR` LUT output registers. The 216 LUT4s are the live feed-forward
@@ -1067,7 +1217,7 @@ and the per-run check/proof counts are in the measured summary below.
 
 | Check | Result |
 | --- | --- |
-| Generator unit tests | 77/77 `unittest` pass |
+| Generator unit tests | 89/89 `unittest` pass |
 | Adder self-check (2x2, parallel) | 32/32 vectors, 448 checks, PASS (runtime-load + fixed-config) |
 | LUT4+FF self-check | 16/16 addresses + FF select + reset, 22 checks, PASS |
 | Serial 2x2 self-check | 32/32 vectors, 96 checks, PASS (144-bit LSB-first bitstream + `cfg_load`) |
@@ -1083,7 +1233,9 @@ and the per-run check/proof counts are in the measured summary below.
 | Sparse+pipeline 2x2 self-check | 32/32 vectors, 224 checks, route latency 2 (per-output 1/2/2), 58 pre-latency proofs, PASS |
 | Sparse+pipeline 4x4 self-check | 512/512 vectors, 8192 checks, route latency 4 (per-output 1/2/3/4/4), 1446 pre-latency proofs, PASS |
 | Sparse+pipeline 8x4 8-bit self-check | **131072/131072** vectors, 6,029,312 checks, route latency 8 (per-output 1..8/8), 430750 pre-latency proofs, PASS |
-| Configuration | 2x2: 144 bits, 4 tiles, 11-source pool, 5 reserved select codes; 4x4: 617 bits, 16 tiles, 27-source pool, 5 reserved select codes; sparse 2x2: 144 bits, 11-source local pool; sparse 4x4: 553 bits, 15-source local pool; sparse 8x4: 1238 bits, 32 tiles, 23-source local pool; sparse 8x8: 2431 bits, 64 tiles |
+| Registered-feedback counter self-check | 20 updates (21 states incl. post-reset), 612-bit LSB-first bitstream, one update per clock, stall/timeout checked, PASS |
+| Registered-feedback mod-3 FSM self-check | 9 updates (10 states incl. post-reset), 602-bit LSB-first bitstream, three full cycles, stall/timeout checked, PASS |
+| Configuration | 2x2: 144 bits, 4 tiles, 11-source pool, 5 reserved select codes; 4x4: 617 bits, 16 tiles, 27-source pool, 5 reserved select codes; sparse 2x2: 144 bits, 11-source local pool; sparse 4x4: 553 bits, 15-source local pool; sparse 8x4: 1238 bits, 32 tiles, 23-source local pool; sparse 8x8: 2431 bits, 64 tiles; regfb counter: 612 bits, regfb FSM: 602 bits (dense pool) |
 | Configured adder mapping | 10 `SB_LUT4`, 0 DFF, 0 CARRY, 0 BRAM (15 cells incl. scopeinfo) |
 | Configured pipelined 2x2 mapping | 10 `SB_LUT4`, 4 DFF, 0 CARRY, 0 BRAM (19 cells incl. 5 scopeinfo) |
 | Configured pipelined 4x4 mapping | 20 `SB_LUT4`, 8 DFF, 0 CARRY, 0 BRAM (45 cells incl. 17 scopeinfo) |
@@ -1101,6 +1253,11 @@ and the per-run check/proof counts are in the measured summary below.
 | 2x2 sparse+pipeline serial mapping | 217 `SB_LUT4`, 296 DFF, 0 CARRY, 0 BRAM (518 cells incl. scopeinfo) |
 | 4x4 sparse+pipeline serial mapping | 1175 `SB_LUT4`, 1138 DFF, 0 CARRY, 0 BRAM (2330 cells incl. 17 scopeinfo) |
 | 8x4 sparse+pipeline serial mapping | 3603 `SB_LUT4`, 2540 DFF, 0 CARRY, 0 BRAM (6176 cells incl. 33 scopeinfo) |
+| Configured regfb 4x4 counter mapping | 6 `SB_LUT4`, 4 DFF, 0 CARRY, 0 BRAM (27 cells incl. 17 scopeinfo) |
+| Configured regfb 4x4 FSM mapping | 2 `SB_LUT4`, 2 DFF, 0 CARRY, 0 BRAM (21 cells incl. 17 scopeinfo) |
+| 4x4 regfb dense-shape serial mapping | 1983 `SB_LUT4`, 1266 DFF, 0 CARRY, 0 BRAM (3266 cells incl. 17 scopeinfo) |
+| 4x4 regfb counter serial mapping | 1414 `SB_LUT4`, 1256 DFF, 0 CARRY, 0 BRAM (2687 cells incl. 17 scopeinfo) |
+| 4x4 regfb FSM serial mapping | 1380 `SB_LUT4`, 1236 DFF, 0 CARRY, 0 BRAM (2633 cells incl. 17 scopeinfo) |
 | Configured adder PnR (HX8K) | 12/7680 LC, 14/206 IO, no Fmax (combinational), no loops |
 | Configured pipelined 2x2 PnR (HX8K) | 12/7680 LC, 14/206 IO, 1/8 GB, **655.31 MHz**, no loops |
 | Configured pipelined 4x4 PnR (HX8K) | 22/7680 LC, 32/206 IO, 1/8 GB, **345.07 MHz**, no loops |
@@ -1118,6 +1275,11 @@ and the per-run check/proof counts are in the measured summary below.
 | 2x2 sparse+pipeline serial PnR | 511/7680 LC, 13/206 IO, 4/8 GB, **96.14 MHz routed Fmax**, no loops |
 | 4x4 sparse+pipeline serial PnR | **2299/7680 LC**, 19/206 IO, 4/8 GB, **84.13 MHz routed Fmax**, no loops |
 | 8x4 sparse+pipeline serial PnR (8-bit scale) | **6113/7680 LC (79%)**, 31/206 IO, 4/8 GB, **81.99 MHz routed Fmax**, no loops, 135100 B `.bin` |
+| Configured regfb counter PnR | 12/7680 LC, 23/206 IO, 1/8 GB, **217.11 MHz** (register-to-register), no loops |
+| Configured regfb FSM PnR | 6/7680 LC, 21/206 IO, 1/8 GB, **379.94 MHz** (register-to-register), no loops |
+| 4x4 regfb dense-shape serial PnR | 3235/7680 LC (42%), 19/206 IO, 4/8 GB, **70.44 MHz routed Fmax**, no loops |
+| 4x4 regfb counter serial PnR | 2656/7680 LC (34%), 10/206 IO, 4/8 GB, **72.95 MHz routed Fmax**, no loops |
+| 4x4 regfb FSM serial PnR | 2602/7680 LC (33%), 8/206 IO, 4/8 GB, **69.98 MHz routed Fmax**, no loops |
 
 ## Caveats and non-claims
 
@@ -1180,6 +1342,16 @@ and the per-run check/proof counts are in the measured summary below.
   paths; no board, oscillator, power, or system throughput was measured.
 - **Bitstream size is device-fixed.** 135100 bytes is the packed HX8K image
   size, not the design's resource footprint.
+- **Registered feedback is one mode, not an FSM compiler.** `REG_FEEDBACK=1`
+  registers every tile output into a routing tap and lets a tile select any tap,
+  so the tile graph may be cyclic while the combinational route stays acyclic.
+  Reset is the only state initialization (all taps zero, no seed/load port), so
+  a design must be safe to start from the all-zero tap state. The checked-in
+  4-bit counter and 2-bit mod-3 FSM are hand-mapped fixed images; there is no
+  general state-machine synthesis, placement, or routing, and the 70.44/72.95/
+  69.98 MHz config-blind numbers are nextpnr estimates, not a board, power, or
+  throughput claim. The single sequential claim is one state update per clock
+  at the routed estimate.
 
 ## Reproduce integration
 
@@ -1187,8 +1359,8 @@ and the per-run check/proof counts are in the measured summary below.
 non-self-check run executes the generator unit tests, `fpga_fabric_demo.sh`,
 `fpga_fabric_serial_demo.sh`, `fpga_fabric_pipe_demo.sh`,
 `fpga_fabric_pipe_route_demo.sh`, `fpga_fabric_sparse_demo.sh`,
-`fpga_fabric_sparse_pipe_demo.sh`, and `fpga_fabric_scale_demo.sh`. The existing
-OpenTile profile suite is unchanged:
+`fpga_fabric_sparse_pipe_demo.sh`, `fpga_fabric_scale_demo.sh`, and
+`fpga_fabric_regfb_demo.sh`. The existing OpenTile profile suite is unchanged:
 
 ```sh
 cd sim && go run ./cmd/pnmt hdl-profiles   # 8/8 still pass

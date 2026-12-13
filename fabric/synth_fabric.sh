@@ -31,6 +31,11 @@
 #                             The serial runtime wrappers are config-blind, so
 #                             their mapping is unchanged by the pipelined image;
 #                             those rows are included to make that explicit.
+#   fpga_fabric_regfb_top     STATIC_CONFIG=1, REG_FEEDBACK=1 with the generated
+#                             counter/FSM images.  State lives in the routing
+#                             taps, so Yosys sees the actual sequential design.
+#                             The serial runtime rows with REG_FEEDBACK=1 price
+#                             the same mode config-blind (taps plus loader).
 #
 # The rows are reported so the difference between "the mapped adder" and "the
 # programmable fabric that can hold it" is explicit.
@@ -75,6 +80,10 @@ python3 fabric/gen_fabric_config.py \
     --spec fabric/specs/adder4_4x4_sparse_pipe.json --out "$GEN" --quiet
 python3 fabric/gen_fabric_config.py \
     --spec fabric/specs/adder8_8x4_sparse_pipe.json --out "$GEN" --quiet
+python3 fabric/gen_fabric_config.py \
+    --spec fabric/specs/counter4_4x4_regfb.json --out "$GEN" --quiet
+python3 fabric/gen_fabric_config.py \
+    --spec fabric/specs/fsm3_4x4_regfb.json --out "$GEN" --quiet
 
 # -- tool discovery ----------------------------------------------------------
 YOSYS=${YOSYS:-}
@@ -266,12 +275,45 @@ parse_stat "$GEN/sparse_8x4_pipe_route.yosys.log"
 sparse8x4r_cells=$cells sparse8x4r_lut4=$lut4 sparse8x4r_dff=$dff sparse8x4r_carry=$carry sparse8x4r_ram=$ram sparse8x4r_scope=$scope
 sparse8x4r_hw=$((sparse8x4r_cells - sparse8x4r_scope))
 
+# Registered-feedback sequential images (REG_FEEDBACK=1).  The fixed rows fold
+# the counter/FSM image and keep the tap registers, so they price the actual
+# mapped sequential design.  The serial runtime rows keep the whole config-blind
+# fabric: the dense 612/602-bit config path plus one tap register per tile.
+run_top fpga_fabric_regfb_top "$GEN/regfb4_counter.yosys.log"
+parse_stat "$GEN/regfb4_counter.yosys.log"
+regfb4c_cells=$cells regfb4c_lut4=$lut4 regfb4c_dff=$dff regfb4c_carry=$carry regfb4c_ram=$ram regfb4c_scope=$scope
+regfb4c_hw=$((regfb4c_cells - regfb4c_scope))
+
+run_top fpga_fabric_regfb_top "$GEN/regfb4_fsm.yosys.log" "" "-D FABRIC_REGFB_FSM"
+parse_stat "$GEN/regfb4_fsm.yosys.log"
+regfb4f_cells=$cells regfb4f_lut4=$lut4 regfb4f_dff=$dff regfb4f_carry=$carry regfb4f_ram=$ram regfb4f_scope=$scope
+regfb4f_hw=$((regfb4f_cells - regfb4f_scope))
+
+run_top fpga_fabric_serial "$GEN/serial_4x4_regfb.yosys.log" \
+    "chparam -set ROWS 4 -set COLS 4 -set N_IN 9 -set N_OUT 5 -set REG_FEEDBACK 1 fpga_fabric_serial;"
+parse_stat "$GEN/serial_4x4_regfb.yosys.log"
+serial4rfb_cells=$cells serial4rfb_lut4=$lut4 serial4rfb_dff=$dff serial4rfb_carry=$carry serial4rfb_ram=$ram serial4rfb_scope=$scope
+serial4rfb_hw=$((serial4rfb_cells - serial4rfb_scope))
+
+run_top fpga_fabric_serial "$GEN/serial_4x4_regfb_counter.yosys.log" \
+    "chparam -set ROWS 4 -set COLS 4 -set N_IN 1 -set N_OUT 4 -set REG_FEEDBACK 1 fpga_fabric_serial;"
+parse_stat "$GEN/serial_4x4_regfb_counter.yosys.log"
+serial4rc_cells=$cells serial4rc_lut4=$lut4 serial4rc_dff=$dff serial4rc_carry=$carry serial4rc_ram=$ram serial4rc_scope=$scope
+serial4rc_hw=$((serial4rc_cells - serial4rc_scope))
+
+run_top fpga_fabric_serial "$GEN/serial_4x4_regfb_fsm.yosys.log" \
+    "chparam -set ROWS 4 -set COLS 4 -set N_IN 1 -set N_OUT 2 -set REG_FEEDBACK 1 fpga_fabric_serial;"
+parse_stat "$GEN/serial_4x4_regfb_fsm.yosys.log"
+serial4rf_cells=$cells serial4rf_lut4=$lut4 serial4rf_dff=$dff serial4rf_carry=$carry serial4rf_ram=$ram serial4rf_scope=$scope
+serial4rf_hw=$((serial4rf_cells - serial4rf_scope))
+
 echo ""
 echo "LUT-level fabric, iCE40 mapping (Yosys 0.51, no ABC, no PnR)"
 echo "  images: adder_2x2 (144-bit config, 4 tiles); adder4_4x4 (617-bit config, 16 tiles)"
 echo "          sparse adder_2x2 (144-bit); sparse adder4_4x4 (553-bit);"
 echo "          sparse adder8_8x4 (1238-bit, 32 tiles); sparse adder8_8x8 (2431-bit, 64 tiles)"
 echo "          sparse+pipeline reuse the sparse images (route registers are RTL)"
+echo "          regfb4 counter/FSM (612/602-bit dense images, 16-tile registered taps)"
 printf "  %-46s %-38s %s\n" "variant" "hardware cells (Yosys total)" "SB_LUT4 / SB_DFF* / SB_CARRY / SB_RAM40"
 printf "  %-46s %-38s %s\n" \
     "configured adder (STATIC_CONFIG=1)" \
@@ -345,11 +387,34 @@ printf "  %-46s %-38s %s\n" \
     "8x4 serial runtime, sparse+pipeline (SPARSE=1, P=1)" \
     "$sparse8x4r_hw ($sparse8x4r_cells incl. $sparse8x4r_scope scopeinfo)" \
     "$sparse8x4r_lut4 / $sparse8x4r_dff / $sparse8x4r_carry / $sparse8x4r_ram"
+printf "  %-46s %-38s %s\n" \
+    "configured regfb 4x4 counter (REG_FEEDBACK=1)" \
+    "$regfb4c_hw ($regfb4c_cells incl. $regfb4c_scope scopeinfo)" \
+    "$regfb4c_lut4 / $regfb4c_dff / $regfb4c_carry / $regfb4c_ram"
+printf "  %-46s %-38s %s\n" \
+    "configured regfb 4x4 mod-3 FSM (REG_FEEDBACK=1)" \
+    "$regfb4f_hw ($regfb4f_cells incl. $regfb4f_scope scopeinfo)" \
+    "$regfb4f_lut4 / $regfb4f_dff / $regfb4f_carry / $regfb4f_ram"
+printf "  %-46s %-38s %s\n" \
+    "4x4 serial runtime, regfb dense shape (617-bit)" \
+    "$serial4rfb_hw ($serial4rfb_cells incl. $serial4rfb_scope scopeinfo)" \
+    "$serial4rfb_lut4 / $serial4rfb_dff / $serial4rfb_carry / $serial4rfb_ram"
+printf "  %-46s %-38s %s\n" \
+    "4x4 serial runtime, regfb counter (612-bit)" \
+    "$serial4rc_hw ($serial4rc_cells incl. $serial4rc_scope scopeinfo)" \
+    "$serial4rc_lut4 / $serial4rc_dff / $serial4rc_carry / $serial4rc_ram"
+printf "  %-46s %-38s %s\n" \
+    "4x4 serial runtime, regfb mod-3 FSM (602-bit)" \
+    "$serial4rf_hw ($serial4rf_cells incl. $serial4rf_scope scopeinfo)" \
+    "$serial4rf_lut4 / $serial4rf_dff / $serial4rf_carry / $serial4rf_ram"
 echo "  (pre-place-and-route mapping proxy; no ABC, board, timing, or power)"
 echo "  configured pipeline rows set cfg[16]=1 and let Yosys fold the image;"
 echo "  the serial runtime rows are config-blind and add no pipeline hardware."
 echo "  routing-pipelined rows add NTILES routing registers (4 or 16 DFF) and"
 echo "  keep the same packed image."
+echo "  regfb rows keep the tap registers (16 DFF) and let the tile graph contain"
+echo "  cycles; the fixed rows fold the counter/FSM image, the serial rows price"
+echo "  the config-blind runtime fabric."
 echo "  logs: $GEN/adder_fixed.yosys.log"
 echo "        $GEN/adder_rt.yosys.log"
 echo "        $GEN/adder_rt_full.yosys.log"
@@ -366,3 +431,8 @@ echo "        $GEN/serial_8x8_sparse.yosys.log"
 echo "        $GEN/sparse_2x2_pipe_route.yosys.log"
 echo "        $GEN/sparse_4x4_pipe_route.yosys.log"
 echo "        $GEN/sparse_8x4_pipe_route.yosys.log"
+echo "        $GEN/regfb4_counter.yosys.log"
+echo "        $GEN/regfb4_fsm.yosys.log"
+echo "        $GEN/serial_4x4_regfb.yosys.log"
+echo "        $GEN/serial_4x4_regfb_counter.yosys.log"
+echo "        $GEN/serial_4x4_regfb_fsm.yosys.log"

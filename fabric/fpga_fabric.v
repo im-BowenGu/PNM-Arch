@@ -63,6 +63,19 @@
 // FEEDFORWARD=0 is not a supported combination (the generator rejects it);
 // PIPELINE and STATIC_CONFIG compose normally.
 //
+// REG_FEEDBACK = 1 (default 0) is the sequential/state mode.  Every tile output
+// is registered into a routing tap (tap_q[t] <= tile_out[t], synchronous
+// reset), and the pool's tile slots are driven by tap_q.  A tile input may then
+// select any tap, including its own and higher-index taps, plus external inputs
+// and constants: there is no feed-forward mask and no sparse window.  Because
+// every tile-to-tile path passes through tap_q, the combinational routing graph
+// stays acyclic for every configuration image, even though the tile dependency
+// graph may contain cycles.  One clock advances one tap update.  REG_FEEDBACK
+// implies registered routing and supersedes PIPELINE; SPARSE is ignored in this
+// mode.  It reuses the dense pool layout, so CONFIG_W and packed images match
+// the dense (SPARSE=0) specs.  REG_FEEDBACK is an elaboration mode, not a
+// configuration bit.
+//
 // STATIC_CONFIG = 1 ignores cfg_in/cfg_load and uses CFG_INIT as the fixed
 // configuration.  That is the mode used by the synthesis wrapper: Yosys can
 // constant-fold the crossbar and LUTs, so the reported cells are the mapped
@@ -120,6 +133,16 @@ module fpga_fabric (clk, rst, ext_in, cfg_in, cfg_load, ext_out, tile_out);
     // SPARSE=1.  Ignored when SPARSE=0.  Must be >= 1.
     parameter WINDOW = 4;
 
+    // 1 = registered-feedback sequential mode: register every tile output into
+    //     a routing tap and drive the pool's tile slots from that tap, with no
+    //     feed-forward mask and no sparse window.  Any tile may select any tap,
+    //     so a configuration may contain a tile-graph cycle; the tap registers
+    //     make it a one-clock-per-update sequential circuit.  This mode implies
+    //     registered routing (it supersedes PIPELINE) and ignores SPARSE.  It
+    //     reuses the dense pool layout, so CONFIG_W is unchanged.
+    //     0 = the combinational feed-forward / sparse / crossbar modes (default).
+    parameter REG_FEEDBACK = 0;
+
     // Widths come from the shared fabric_layout.vh macros, not a local copy.
     localparam NTILES = `FABRIC_NTILES(ROWS, COLS);
     localparam POOL_N = `FABRIC_POOL_N(N_IN, ROWS, COLS);
@@ -127,13 +150,15 @@ module fpga_fabric (clk, rst, ext_in, cfg_in, cfg_load, ext_out, tile_out);
     localparam POOL_SLOTS = `FABRIC_POOL_SLOTS(N_IN, ROWS, COLS);
     localparam POOL_PAD = POOL_SLOTS - POOL_N;
     localparam LUT_CFG_W = 17;
-    localparam IN_SEL_W = `FABRIC_INPUT_SEL_W(N_IN, ROWS, COLS, SPARSE, WINDOW);
-    localparam IN_SLOTS = `FABRIC_INPUT_SLOTS(N_IN, ROWS, COLS, SPARSE, WINDOW);
+    // REG_FEEDBACK reuses the dense pool and ignores the sparse window.
+    localparam EFF_SPARSE = (SPARSE && !REG_FEEDBACK);
+    localparam IN_SEL_W = `FABRIC_INPUT_SEL_W(N_IN, ROWS, COLS, EFF_SPARSE, WINDOW);
+    localparam IN_SLOTS = `FABRIC_INPUT_SLOTS(N_IN, ROWS, COLS, EFF_SPARSE, WINDOW);
     localparam SPARSE_POOL_N = `FABRIC_SPARSE_IN_POOL_N(N_IN, WINDOW);
     localparam SPARSE_PAD = IN_SLOTS - SPARSE_POOL_N;
-    localparam TILE_CFG_W = `FABRIC_TILE_CFG_W_MODE(N_IN, ROWS, COLS, SPARSE, WINDOW);
+    localparam TILE_CFG_W = `FABRIC_TILE_CFG_W_MODE(N_IN, ROWS, COLS, EFF_SPARSE, WINDOW);
     localparam OUT_CFG_W = `FABRIC_OUT_CFG_W(N_IN, ROWS, COLS, N_OUT);
-    localparam CONFIG_W = `FABRIC_CONFIG_W_MODE(N_IN, ROWS, COLS, N_OUT, SPARSE, WINDOW);
+    localparam CONFIG_W = `FABRIC_CONFIG_W_MODE(N_IN, ROWS, COLS, N_OUT, EFF_SPARSE, WINDOW);
 
     localparam [CONFIG_W-1:0] CFG_INIT_V = CFG_INIT;
 
@@ -174,16 +199,28 @@ module fpga_fabric (clk, rst, ext_in, cfg_in, cfg_load, ext_out, tile_out);
     wire [CONFIG_W-1:0] cfg = STATIC_CONFIG ? CFG_INIT_V : cfg_q;
 
     // ------------------------------------------------------------------
-    // Routing-pipeline registers.  In PIPELINE=1 the pool's tile-output
-    // slots are driven by pipe_q, so no tile output reaches another tile's
-    // input mux combinationally.  The tile_out debug port still exposes the
-    // raw tile outputs (LUT or that tile's own FF); it is not part of the
-    // inter-tile route.  Reset clears the pipeline registers.
+    // Routing registers.  In REG_FEEDBACK=1 every tile output is captured by
+    // tap_q and the pool's tile-output slots are driven by tap_q; a tile may
+    // select any tap (including its own), so state lives in the taps and the
+    // tile graph may be cyclic.  In PIPELINE=1 the same slots are driven by
+    // pipe_q, but the tile input routing keeps the feed-forward mask.  With
+    // neither, tile outputs reach the pool combinationally.  The tile_out debug
+    // port always exposes the raw tile outputs (LUT or that tile's own FF); it
+    // is not part of the inter-tile route.  Reset clears all route registers.
     // ------------------------------------------------------------------
     wire [NTILES-1:0] route_tile_out;
 
     generate
-        if (PIPELINE) begin : g_route_pipe
+        if (REG_FEEDBACK) begin : g_route_regfb
+            reg [NTILES-1:0] tap_q;
+            always @(posedge clk) begin
+                if (rst)
+                    tap_q <= {NTILES{1'b0}};
+                else
+                    tap_q <= tile_out;
+            end
+            assign route_tile_out = tap_q;
+        end else if (PIPELINE) begin : g_route_pipe
             reg [NTILES-1:0] pipe_q;
             always @(posedge clk) begin
                 if (rst)
@@ -213,7 +250,7 @@ module fpga_fabric (clk, rst, ext_in, cfg_in, cfg_load, ext_out, tile_out);
 
             wire [3:0] tin;
 
-            if (SPARSE) begin : g_sparse
+            if (EFF_SPARSE) begin : g_sparse
                 // Linear local window: previous WINDOW tiles in feed-forward
                 // order.  Negative source indices read 0.  The slot order is
                 // ext_in, t-1, t-2, ..., zero, one, then reserved pad.
@@ -238,7 +275,11 @@ module fpga_fabric (clk, rst, ext_in, cfg_in, cfg_load, ext_out, tile_out);
             end else begin : g_dense
                 wire [POOL_SLOTS-1:0] tile_pool;
                 localparam [POOL_SLOTS-1:0] FF_MASK = feedforward_mask(t);
-                assign tile_pool = FEEDFORWARD ? (pool & FF_MASK) : pool;
+                // REG_FEEDBACK removes the mask: the pool's tile slots are the
+                // registered taps, so even a self or higher-index tap is a
+                // legal sequential input.
+                assign tile_pool = (FEEDFORWARD && !REG_FEEDBACK)
+                    ? (pool & FF_MASK) : pool;
 
                 for (k = 0; k < 4; k = k + 1) begin : g_in
                     wire [SEL_W-1:0] sel;

@@ -68,11 +68,19 @@ module fpga_fabric_serial (
     parameter SPARSE = 0;
     parameter WINDOW = 4;
 
+    // Registered-feedback sequential mode.  Passed through to fpga_fabric:
+    // every tile output is registered in a routing tap, any tap is selectable
+    // (no feed-forward mask / sparse window), and one clock advances one tap
+    // update.  It implies registered routing (supersedes PIPELINE) and reuses
+    // the dense pool layout, so the packed image and CONFIG_W are unchanged.
+    parameter REG_FEEDBACK = 0;
+
     localparam NTILES = `FABRIC_NTILES(ROWS, COLS);
     localparam SEL_W = `FABRIC_SEL_W(N_IN, ROWS, COLS);
-    localparam IN_SEL_W = `FABRIC_INPUT_SEL_W(N_IN, ROWS, COLS, SPARSE, WINDOW);
-    localparam TILE_CFG_W = `FABRIC_TILE_CFG_W_MODE(N_IN, ROWS, COLS, SPARSE, WINDOW);
-    localparam CONFIG_W = `FABRIC_CONFIG_W_MODE(N_IN, ROWS, COLS, N_OUT, SPARSE, WINDOW);
+    localparam EFF_SPARSE = (SPARSE && !REG_FEEDBACK);
+    localparam IN_SEL_W = `FABRIC_INPUT_SEL_W(N_IN, ROWS, COLS, EFF_SPARSE, WINDOW);
+    localparam TILE_CFG_W = `FABRIC_TILE_CFG_W_MODE(N_IN, ROWS, COLS, EFF_SPARSE, WINDOW);
+    localparam CONFIG_W = `FABRIC_CONFIG_W_MODE(N_IN, ROWS, COLS, N_OUT, EFF_SPARSE, WINDOW);
 
     input  wire                 clk;
     input  wire                 rst;
@@ -103,7 +111,8 @@ module fpga_fabric_serial (
         .FEEDFORWARD(FEEDFORWARD),
         .PIPELINE(PIPELINE),
         .SPARSE(SPARSE),
-        .WINDOW(WINDOW)
+        .WINDOW(WINDOW),
+        .REG_FEEDBACK(REG_FEEDBACK)
     ) u_fabric (
         .clk(clk),
         .rst(rst),

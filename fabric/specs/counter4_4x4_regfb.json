@@ -1,0 +1,108 @@
+{
+  "name": "counter4_4x4_regfb",
+  "description": "Free-running 4-bit binary counter on a 4x4 REG_FEEDBACK fabric. State lives in the routing taps (tile cfg[16]=0); each clock computes next_i = q_i XOR AND(q_0..q_{i-1}). Outputs q0..q3 start at 0000 after synchronous reset, with no seed/load port.",
+  "rows": 4,
+  "cols": 4,
+  "inputs": ["tie"],
+  "outputs": ["q0", "q1", "q2", "q3"],
+  "tiles": [
+    {
+      "name": "t0_q0",
+      "inputs": ["t0_q0", "zero", "zero", "zero"],
+      "lut": "0x5555",
+      "ff": 0
+    },
+    {
+      "name": "t1_q1",
+      "inputs": ["t0_q0", "t1_q1", "zero", "zero"],
+      "lut": "0x6666",
+      "ff": 0
+    },
+    {
+      "name": "t2_q2",
+      "inputs": ["t0_q0", "t1_q1", "t2_q2", "zero"],
+      "lut": "0x7878",
+      "ff": 0
+    },
+    {
+      "name": "t3_q3",
+      "inputs": ["t0_q0", "t1_q1", "t2_q2", "t3_q3"],
+      "lut": "0x7f80",
+      "ff": 0
+    },
+    {
+      "name": "t4_spare",
+      "inputs": ["zero", "zero", "zero", "zero"],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t5_spare",
+      "inputs": ["zero", "zero", "zero", "zero"],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t6_spare",
+      "inputs": ["zero", "zero", "zero", "zero"],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t7_spare",
+      "inputs": ["zero", "zero", "zero", "zero"],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t8_spare",
+      "inputs": ["zero", "zero", "zero", "zero"],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t9_spare",
+      "inputs": ["zero", "zero", "zero", "zero"],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t10_spare",
+      "inputs": ["zero", "zero", "zero", "zero"],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t11_spare",
+      "inputs": ["zero", "zero", "zero", "zero"],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t12_spare",
+      "inputs": ["zero", "zero", "zero", "zero"],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t13_spare",
+      "inputs": ["zero", "zero", "zero", "zero"],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t14_spare",
+      "inputs": ["zero", "zero", "zero", "zero"],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t15_spare",
+      "inputs": ["zero", "zero", "zero", "zero"],
+      "lut": "0x0000",
+      "ff": 0
+    }
+  ],
+  "output_select": ["t0_q0", "t1_q1", "t2_q2", "t3_q3"],
+  "reg_feedback": true
+}

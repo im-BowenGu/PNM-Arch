@@ -428,10 +428,31 @@ concrete without conflating it with the OpenTile compute overlay.
   that shifts the 8x4 (1238-bit) or 8x8 (2431-bit) sparse bitstream, pulses
   `cfg_load`, and checks all `2^17 = 131072` `(a,b,cin)` vectors against an
   exact integer oracle (`$fatal` on mismatch).
+- Registered-feedback sequential mode (`REG_FEEDBACK=1`, default `0`): every
+  tile output is registered into a routing tap and the pool's tile slots are
+  driven by the taps, so a tile may reference its own or a higher-index tap and
+  the tile dependency graph may contain cycles while the combinational route
+  stays acyclic. It reuses the dense pool layout (same `CONFIG_W` and packed
+  image as `SPARSE=0`), ignores `SPARSE`, supersedes `PIPELINE`, and is an
+  elaboration parameter, not a config bit. Reset is the only state
+  initialization: all taps start at `0`, with no seed/load port.
+- Cyclic netlist support in the mapper: `fabric/gen_fabric_config.py`
+  `--reg-feedback` (or spec `"reg_feedback": true`) uses the dense pool, rejects
+  `--sparse`, accepts a cyclic netlist only in this mode, records
+  `FABRIC_REG_FEEDBACK=1` and `FABRIC_SEQ_PERIOD=1`, and reports
+  `FABRIC_IMG_LATENCY=-1` (no fixed input-to-output latency).
+- Sequential specs and self-checking bench:
+  `fabric/specs/counter4_4x4_regfb.json` (4-bit free-running counter, 612-bit
+  image) and `fabric/specs/fsm3_4x4_regfb.json` (2-bit mod-3 FSM, 602-bit
+  image). `fabric/tb_fpga_fabric_regfb_serial.v` shifts each bitstream into
+  `REG_FEEDBACK=1`, checks the post-reset all-zero state, then one update per
+  clock for 20 counter updates (including the wrap) and nine FSM updates (three
+  full cycles), and fails on mismatch, stall, or timeout.
 - Reproducible commands: `bash fpga_fabric_demo.sh`,
   `bash fpga_fabric_serial_demo.sh`, `bash fpga_fabric_pipe_demo.sh`,
   `bash fpga_fabric_pipe_route_demo.sh`, `bash fpga_fabric_sparse_demo.sh`,
   `bash fpga_fabric_sparse_pipe_demo.sh`, `bash fpga_fabric_scale_demo.sh`,
+  `bash fpga_fabric_regfb_demo.sh`,
   `python3 -m unittest discover -s fabric -p 'test_gen_fabric_config.py' -v`,
   `PNM_SYNTH_MEM_GB=8 bash fabric/synth_fabric.sh`, and
   `PNM_SYNTH_MEM_GB=8 bash fabric/pnr_fabric.sh`.
@@ -457,7 +478,7 @@ concrete without conflating it with the OpenTile compute overlay.
   tile output in the routing pool, so no combinational tile-output-to-tile-input
   bypass exists. The route bench passes 2x2 32/32 (224 checks, max-latency 2,
   58 pre-latency proofs) and 4x4 512/512 (8192 checks, max-latency 4, 1446
-  pre-latency proofs). The generator suite is 77/77 tests.
+  pre-latency proofs). The generator suite is 89/89 tests.
 - Sparse/local routing (`SPARSE=1`, `WINDOW=4`) maps both checked-in adder
   specs and passes the same exhaustive checks: 2x2 32/32 (96 checks, 144-bit
   image) and 4x4 512/512 (2560 checks, 553-bit image, down from 617). The local
@@ -480,6 +501,20 @@ concrete without conflating it with the OpenTile compute overlay.
   1446 proofs), and 8x4 131072/131072 (6,029,312 checks, max-latency 8, 430750
   proofs) at the per-output route latency `s0=1..s7=8, cout=8`. A combinational
   bypass around the routing registers would fail the pre-latency requirement.
+- Registered-feedback mode maps two sequential designs onto the 4x4 fabric and
+  passes cycle-accurate self-checks: the 4-bit counter (612-bit image) runs 20
+  updates including the wrap through zero, and the 2-bit mod-3 FSM (602-bit
+  image) runs nine updates over three full cycles, one state per clock after
+  synchronous reset from the all-zero tap state. Both images start from the
+  same dense-pool layout, are bit-identical to the dense mode for the same
+  spec, and pack to 612/602 bits. nextpnr reports no combinational loops on
+  both the folded and config-blind rows.
+- The cyclic counter/FSM netlists are accepted only under `reg_feedback`
+  (`--reg-feedback` or `"reg_feedback": true`); the same netlists are rejected
+  by the combinational and sparse modes. `--reg-feedback` rejects `--sparse`,
+  supersedes `--pipeline`, and reports `FABRIC_IMG_LATENCY=-1`,
+  `FABRIC_REG_FEEDBACK=1`, `FABRIC_SEQ_PERIOD=1`. The non-cyclic dense images
+  remain byte-identical with and without the mode.
 - The default runtime fabric is PnR-clean by construction: `FEEDFORWARD=1`
   masks same/higher-index tile outputs, so nextpnr completes timing analysis
   with no combinational loops and reports 26.66 MHz (routed estimate, target
@@ -522,6 +557,16 @@ concrete without conflating it with the OpenTile compute overlay.
     1138 DFF, 0 CARRY, 0 BRAM (2330 cells incl. 17 `$scopeinfo`), +16 DFF;
   - 8x4 sparse+pipeline serial runtime (`SPARSE=1`, `PIPELINE=1`): 3603 `SB_LUT4`,
     2540 DFF, 0 CARRY, 0 BRAM (6176 cells incl. 33 `$scopeinfo`), +32 DFF.
+  - configured regfb 4x4 counter (`STATIC_CONFIG=1`, `REG_FEEDBACK=1`): 6
+    `SB_LUT4`, 4 DFF, 0 CARRY, 0 BRAM (27 cells incl. 17 `$scopeinfo`);
+  - configured regfb 4x4 mod-3 FSM (`STATIC_CONFIG=1`, `REG_FEEDBACK=1`): 2
+    `SB_LUT4`, 2 DFF, 0 CARRY, 0 BRAM (21 cells incl. 17 `$scopeinfo`);
+  - 4x4 regfb dense-shape serial runtime (`REG_FEEDBACK=1`, 617-bit): 1983
+    `SB_LUT4`, 1266 DFF, 0 CARRY, 0 BRAM (3266 cells incl. 17 `$scopeinfo`);
+  - 4x4 regfb counter serial runtime (`REG_FEEDBACK=1`, 612-bit): 1414
+    `SB_LUT4`, 1256 DFF, 0 CARRY, 0 BRAM (2687 cells incl. 17 `$scopeinfo`);
+  - 4x4 regfb mod-3 FSM serial runtime (`REG_FEEDBACK=1`, 602-bit): 1380
+    `SB_LUT4`, 1236 DFF, 0 CARRY, 0 BRAM (2633 cells incl. 17 `$scopeinfo`).
 - Optional routed point for the fixed mapped adder on iCE40 HX8K (nextpnr
   0.11.1, icepack): 12/7680 `ICESTORM_LC` (0%), 14/206 `SB_IO` (6%), 0/32 RAM,
   0/8 `SB_GB`, `No Fmax available` because the design is combinational.
@@ -565,6 +610,15 @@ concrete without conflating it with the OpenTile compute overlay.
   per tile output, at adder latency 2/4/8. Compared with sparse combinational
   (26.89/6.32/3.11 MHz), the routing pipeline raises the routed estimate to
   96.14/84.13/81.99 MHz on the same footprint.
+- Routed registered-feedback rows (nextpnr, no combinational loops): the folded
+  counter is 12/7680 LC, 23/206 `SB_IO`, 1/8 `SB_GB`, **217.11 MHz**; the folded
+  mod-3 FSM is 6/7680 LC, 21/206 `SB_IO`, 1/8 `SB_GB`, **379.94 MHz**. These are
+  register-to-register numbers on the constant-folded design, not fabric
+  estimates. The config-blind runtime rows are 3235/7680 LC / 70.44 MHz
+  (617-bit dense shape), 2656/7680 LC / 72.95 MHz (612-bit counter), and
+  2602/7680 LC / 69.98 MHz (602-bit FSM), each 4/8 `SB_GB` and no loops. For
+  reference the plain combinational 4x4 serial row routes at 6.36 MHz and the
+  routing-pipeline row at 74.29 MHz.
 - The `cfg[16]` pipelined images do **not** raise the runtime fabric's routed
   Fmax: the config-blind serial wrapper routes the pipelined image at exactly the
   plain numbers, 511/7680 LC / 27.91 MHz (2x2) and 2771/7680 LC / 6.36 MHz
@@ -613,6 +667,14 @@ concrete without conflating it with the OpenTile compute overlay.
   self-checks at those latencies. The 8x4 combined design still fits HX8K at
   6113/7680 LC (79%) with no loops. This is a nextpnr routed estimate, not a
   board or throughput claim.
+- Registered-feedback sequential mode (`REG_FEEDBACK=1`): a dense-pool
+  routing tap per tile output that permits cyclic tile graphs while keeping the
+  combinational route acyclic, with a 4-bit counter (612-bit image, 20 checked
+  updates including the wrap) and a 2-bit mod-3 FSM (602-bit image, nine checked
+  updates) mapped and cycle-accurately self-checked, and nextpnr reporting no
+  loops on the folded and config-blind rows. The single sequential claim is one
+  state update per clock at the routed estimate (70.44/72.95/69.98 MHz for the
+  config-blind runtime rows), not a board, power, or throughput result.
 
 **Not claimed:** A general Verilog-to-bitstream toolchain, a
 synthesis/map/place-and-route/bitgen flow for arbitrary designs, a
@@ -642,7 +704,15 @@ reduction comes with no measured Fmax gain (6.32 versus 6.36 MHz). The 8-bit
 design on a linear local window, not a general mapping flow. The combined
 sparse+pipeline Fmax (96.14/84.13/81.99 MHz) is a nextpnr routed estimate paid
 for with 2/4/8 clock edges of latency; it is not a throughput, board, power, or
-zero-latency claim, and no fitting 8x8 device is claimed.
+zero-latency claim, and no fitting 8x8 device is claimed. nextpnr placement is
+not deterministic: the 8x4 sparse+pipeline point has also routed at 80.21 MHz
+with the same LC and no loops, so that figure carries an 80.2–82.0 MHz spread
+rather than a stable single-run value. The registered-feedback
+mode is not a general FSM compiler: it is a fixed 4x4 tap-registered fabric with
+two hand-mapped designs, starting from the all-zero tap state with no seed/load
+port, and its Fmax is a nextpnr estimate for one clock domain. It does not
+place, route, pipeline arbitrary designs, or claim any board, power, or
+throughput result beyond one state update per clock.
 
 - OpenTile ternary matvec example config exists and is measured
   (sim + iCE40 map + routed Fmax/derived latency; see README and
