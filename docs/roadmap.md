@@ -338,7 +338,7 @@ toolchain.
 **Status (P5 evidence tooling in this checkout):**
 - `make verify` (alias `make report`) runs
   `scripts/verifabric_report.py --fast`: the structural self-check, both
-  generator unit-test suites (12 + 89 cases), `bash tile_profiles_demo.sh`
+  generator unit-test suites (12 + 108 cases), `bash tile_profiles_demo.sh`
   (the same eight OpenTile profile configurations as
   `cd sim && go run ./cmd/pnmt hdl-profiles`), and the fast fabric/tile demos.
   The profile demo is a standalone shell flow so the matrix does not need the
@@ -610,8 +610,8 @@ concrete without conflating it with the OpenTile compute overlay.
   - 4x4 sparse/local serial runtime (`SPARSE=1`, `WINDOW=4`): 1175 `SB_LUT4`,
     1122 DFF, 0 CARRY, 0 BRAM (2314 cells incl. 17 `$scopeinfo`), versus
     1519/1250/2786 for the plain 4x4 row;
-  - 8x4 8-bit sparse/local serial runtime (`SPARSE=1`, `WINDOW=4`): 3603
-    `SB_LUT4`, 2508 DFF, 0 CARRY, 0 BRAM (6144 cells incl. 33 `$scopeinfo`);
+  - 8x4 8-bit sparse/local serial runtime (`SPARSE=1`, `WINDOW=4`): 3604
+    `SB_LUT4`, 2508 DFF, 0 CARRY, 0 BRAM (6145 cells incl. 33 `$scopeinfo`);
   - 8x8 8-bit sparse/local serial runtime (`SPARSE=1`, `WINDOW=4`): 7091
     `SB_LUT4`, 4926 DFF, 0 CARRY, 0 BRAM (12082 cells incl. 65 `$scopeinfo`);
   - 2x2 sparse+pipeline serial runtime (`SPARSE=1`, `PIPELINE=1`): 217 `SB_LUT4`,
@@ -629,7 +629,7 @@ concrete without conflating it with the OpenTile compute overlay.
     versus 1175/1122/2314 for linear sparse;
   - 8x4 geometric serial runtime (`SPARSE=1`, `GEOMETRIC=1`, `W=2`): 3807
     `SB_LUT4`, 2508 DFF, 0 CARRY, 0 BRAM (6348 cells incl. 33 `$scopeinfo`),
-    versus 3603/2508/6144 for linear sparse.
+    versus 3604/2508/6145 for linear sparse.
   - configured regfb 4x4 counter (`STATIC_CONFIG=1`, `REG_FEEDBACK=1`): 6
     `SB_LUT4`, 4 DFF, 0 CARRY, 0 BRAM (27 cells incl. 17 `$scopeinfo`);
   - configured regfb 4x4 mod-3 FSM (`STATIC_CONFIG=1`, `REG_FEEDBACK=1`): 2
@@ -719,7 +719,7 @@ concrete without conflating it with the OpenTile compute overlay.
   configuration vector and LSB-first serial bitstream, and mapped 2-bit/4-bit/
   8-bit adders that pass exhaustive self-checks."
 - The measured scaling point: the 8-bit adder maps on 8x4 (1238-bit image,
-  3603 `SB_LUT4`/2508 DFF, 6113/7680 routed LC at 3.11 MHz, no loops) and 8x8
+  3604 `SB_LUT4`/2508 DFF, 6113/7680 routed LC at 3.11 MHz, no loops) and 8x8
   (2431-bit image, 7091 `SB_LUT4`/4926 DFF, 12019/7680 LC = 156%, does not fit
   HX8K); both simulations pass 131072/131072 vectors. The 8x4 route is a
   nextpnr estimate for one clock domain, not a board or throughput measurement.

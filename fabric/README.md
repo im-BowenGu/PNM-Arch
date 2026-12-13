@@ -616,7 +616,7 @@ or power.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 2x2 sparse | 144 | **509** (514 incl. 5 `$scopeinfo`) | **217** | **292** | 0 | 0 |
 | 4x4 sparse | 553 | **2297** (2314 incl. 17 `$scopeinfo`) | **1175** | **1122** | 0 | 0 |
-| 8x4 sparse | 1238 | **6111** (6144 incl. 33 `$scopeinfo`) | **3603** | **2508** | 0 | 0 |
+| 8x4 sparse | 1238 | **6112** (6145 incl. 33 `$scopeinfo`) | **3604** | **2508** | 0 | 0 |
 | 8x8 sparse | 2431 | **12017** (12082 incl. 65 `$scopeinfo`) | **7091** | **4926** | 0 | 0 |
 | 2x2 sparse + route pipeline | 144 | **513** (518 incl. 5 `$scopeinfo`) | **217** | **296** | 0 | 0 |
 | 4x4 sparse + route pipeline | 553 | **2313** (2330 incl. 17 `$scopeinfo`) | **1175** | **1138** | 0 | 0 |
@@ -1378,7 +1378,7 @@ and the per-run check/proof counts are in the measured summary below.
 | 4x4 routing-pipelined serial mapping | 1519 `SB_LUT4`, 1266 DFF, 0 CARRY, 0 BRAM (2802 cells incl. 17 scopeinfo) |
 | 2x2 sparse/local serial mapping | 217 `SB_LUT4`, 292 DFF, 0 CARRY, 0 BRAM (514 cells incl. scopeinfo) |
 | 4x4 sparse/local serial mapping | 1175 `SB_LUT4`, 1122 DFF, 0 CARRY, 0 BRAM (2314 cells incl. 17 scopeinfo) |
-| 8x4 sparse/local serial mapping | 3603 `SB_LUT4`, 2508 DFF, 0 CARRY, 0 BRAM (6144 cells incl. 33 scopeinfo) |
+| 8x4 sparse/local serial mapping | 3604 `SB_LUT4`, 2508 DFF, 0 CARRY, 0 BRAM (6145 cells incl. 33 scopeinfo) |
 | 8x8 sparse/local serial mapping | 7091 `SB_LUT4`, 4926 DFF, 0 CARRY, 0 BRAM (12082 cells incl. 65 scopeinfo) |
 | 2x2 sparse+pipeline serial mapping | 217 `SB_LUT4`, 296 DFF, 0 CARRY, 0 BRAM (518 cells incl. scopeinfo) |
 | 4x4 sparse+pipeline serial mapping | 1175 `SB_LUT4`, 1138 DFF, 0 CARRY, 0 BRAM (2330 cells incl. 17 scopeinfo) |
