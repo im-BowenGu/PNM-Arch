@@ -36,16 +36,18 @@ mapping/timing proxies, not board or power measurements.
 | `specs/adder_2x2_sparse.json`, `specs/adder4_4x4_sparse.json` | The same adder netlists with `"routing": "sparse"` and `"window": 4`; the 2x2 image stays 144 bits, the 4x4 image shrinks to 553 bits |
 | `specs/adder8_8x4_sparse.json` | Hand-written netlist for an 8-bit ripple-carry adder on an 8x4 (32-tile) fabric with sparse/local routing (`window 4`); 16 tiles used, 16 spare, 1238-bit image |
 | `specs/adder8_8x8_sparse.json` | The same 8-bit netlist on an 8x8 (64-tile) fabric; 16 tiles used, 48 spare, 2431-bit image (mapping scale point; does not fit HX8K) |
+| `specs/adder_2x2_sparse_pipe.json`, `specs/adder4_4x4_sparse_pipe.json`, `specs/adder8_8x4_sparse_pipe.json` | The same sparse netlists with `"pipeline": true`: `SPARSE=1` + `PIPELINE=1`, route latency 2/4/8. The packed image is bit-identical to the plain sparse specs (route registers are elaboration, not config) |
 | `gen_fabric_config.py` | Packs a spec into a `.vh` localparam header, `.hex` image, `.map.txt` comment map, and a LSB-first `bitstream.hex`; validates fields, feed-forward/cycle constraints, and sparse local-pool sources; computes image and per-output latency for both the `cfg[16]` and routing-pipeline variants (`--pipeline`); supports `--sparse`/`--window` and `"routing"`/`"sparse"`/`"window"` spec fields |
-| `test_gen_fabric_config.py` | Generator unit tests: widths, pool order, hand fields, exhaustive equivalence (32-vector 2x2 and 512-vector 4x4), 8-bit scale layouts/equivalence, bitstream order, feed-forward rejection, experimental-cycle handling, registered-tile/pipeline/latency cases, routing-pipeline/image-identity/latency cases, and sparse layout/local-pool/equivalence/rejection cases |
+| `test_gen_fabric_config.py` | Generator unit tests: widths, pool order, hand fields, exhaustive equivalence (32-vector 2x2 and 512-vector 4x4), 8-bit scale layouts/equivalence, bitstream order, feed-forward rejection, experimental-cycle handling, registered-tile/pipeline/latency cases, routing-pipeline/image-identity/latency cases, sparse layout/local-pool/equivalence/rejection cases, and combined sparse+pipeline image-identity/latency/header cases |
 | `tb_fpga_fabric.v` | Self-checking bench: loads the generated config, exhaustively checks all 32 adder inputs against an integer oracle, checks the fixed-config instance, and checks the LUT4+FF combinational/registered/reset modes |
 | `tb_fpga_fabric_serial.v` | Self-checking serial bench: shifts `bitstream.hex` in LSB-first, pulses `cfg_load`, and checks 32/32 vectors (2x2) or 512/512 vectors (4x4, compile-time `ADDER4`) |
 | `tb_fpga_fabric_sparse_serial.v` | Self-checking sparse-routing serial bench: instantiates `SPARSE=1` with the generated window, shifts the sparse bitstream, and checks 32/32 vectors (2x2) or 512/512 vectors (4x4) |
 | `tb_fpga_fabric_adder8_serial.v` | Self-checking 8-bit scale bench: shifts the 8x4 (1238-bit) or 8x8 (2431-bit) sparse bitstream, pulses `cfg_load`, and checks all 2^17 = 131072 `(a,b,cin)` vectors against an exact integer oracle; combinational, latency 0 |
+| `tb_fpga_fabric_sparse_pipe_serial.v` | Self-checking combined bench: `SPARSE=1` + `PIPELINE=1`, checks 32/32 (2x2, latency 2), 512/512 (4x4, latency 4), and 131072/131072 (8x4, latency 8) vectors, and requires a pre-latency observation for every nonzero-latency output |
 | `tb_fpga_fabric_pipe.v` | Self-checking bench for a registered-output image: shifts the pipe bitstream in, checks every vector at each output's generated latency, and counts the cases where the latency is actually required |
 | `tb_fpga_fabric_pipe_route.v` | Self-checking bench for the `PIPELINE=1` routing pipeline: shifts the same plain image in, waits the computed route latency, checks the pre-edge state and post-latency hold, and requires pre-latency observations for every output (no combinational bypass) |
-| `synth_fabric.sh` | Yosys iCE40 mapping rows for the configured designs (combinational and registered-output), the feed-forward runtime fabric, the experimental full crossbar, the 2x2/4x4 serial wrappers (both images), the 2x2/4x4 routing-pipelined serial wrappers, and the 2x2/4x4/8x4/8x8 sparse/local serial wrappers |
-| `pnr_fabric.sh` | nextpnr-ice40 + icepack route on HX8K for the runtime feed-forward fabric, the fixed adder, the registered-output configured images, the 2x2/4x4 serial wrappers (both images), the 2x2/4x4 routing-pipelined serial wrappers, the 2x2/4x4/8x4 sparse/local serial wrappers, and an optional measured 8x8 fit probe (`PNM_PNR_SCALE_8X8=1`); optional experimental full-crossbar row |
+| `synth_fabric.sh` | Yosys iCE40 mapping rows for the configured designs (combinational and registered-output), the feed-forward runtime fabric, the experimental full crossbar, the 2x2/4x4 serial wrappers (both images), the 2x2/4x4 routing-pipelined serial wrappers, the 2x2/4x4/8x4/8x8 sparse/local serial wrappers, and the 2x2/4x4/8x4 sparse+pipeline wrappers |
+| `pnr_fabric.sh` | nextpnr-ice40 + icepack route on HX8K for the runtime feed-forward fabric, the fixed adder, the registered-output configured images, the 2x2/4x4 serial wrappers (both images), the 2x2/4x4 routing-pipelined serial wrappers, the 2x2/4x4/8x4 sparse/local serial wrappers, the 2x2/4x4/8x4 sparse+pipeline wrappers, and an optional measured 8x8 fit probe (`PNM_PNR_SCALE_8X8=1`); optional experimental full-crossbar row |
 | `pnr_fabric.pcf` | HX8K clock constraint for the nextpnr run; board pins intentionally unconstrained |
 
 Run everything from the repository root.
@@ -477,8 +479,9 @@ Those vvp runs took about **2.7 s** (8x4) and **3.3 s** (8x8) wall time here;
 ### Measured mapping across fabric sizes
 
 Yosys 0.51 `synth_ice40 -noabc -noabc9`, `PNM_SYNTH_MEM_GB=8`, serial runtime
-wrapper (`fpga_fabric_serial`) with `SPARSE=1`, `WINDOW=4`. These are
-pre-place-and-route mapping proxies, not timing or power.
+wrapper (`fpga_fabric_serial`) with `SPARSE=1`, `WINDOW=4`. The sparse+pipeline
+rows add `PIPELINE=1`. These are pre-place-and-route mapping proxies, not timing
+or power.
 
 | Fabric | Config bits | Hardware cells (Yosys total) | `SB_LUT4` | `SB_DFF*` | `SB_CARRY` | `SB_RAM40_4K` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -486,6 +489,15 @@ pre-place-and-route mapping proxies, not timing or power.
 | 4x4 sparse | 553 | **2297** (2314 incl. 17 `$scopeinfo`) | **1175** | **1122** | 0 | 0 |
 | 8x4 sparse | 1238 | **6111** (6144 incl. 33 `$scopeinfo`) | **3603** | **2508** | 0 | 0 |
 | 8x8 sparse | 2431 | **12017** (12082 incl. 65 `$scopeinfo`) | **7091** | **4926** | 0 | 0 |
+| 2x2 sparse + route pipeline | 144 | **513** (518 incl. 5 `$scopeinfo`) | **217** | **296** | 0 | 0 |
+| 4x4 sparse + route pipeline | 553 | **2313** (2330 incl. 17 `$scopeinfo`) | **1175** | **1138** | 0 | 0 |
+| 8x4 sparse + route pipeline | 1238 | **6143** (6176 incl. 33 `$scopeinfo`) | **3603** | **2540** | 0 | 0 |
+
+The sparse+pipeline rows have the same `SB_LUT4`, `SB_CARRY`, and
+`SB_RAM40_4K` counts as their sparse rows; the only mapping delta is the
+`NTILES` routing registers (+4 DFF at 2x2, +16 at 4x4, +32 at 8x4). Because the
+routing pipeline does not change `CONFIG_W`, the serial shift/config registers
+are unchanged too.
 
 The DFF count is dominated by the serial configuration path: each image stores
 `CONFIG_W` shift-register bits plus `CONFIG_W` config-register bits, then adds
@@ -505,6 +517,9 @@ auto-placed I/O, `--timing-allow-fail`), same serial/sparse netlists:
 | 4x4 sparse | 553 | 2299/7680 (29%) | 0/32 | 19/206 | 4/8 | 6.32 MHz | none | 135100 B |
 | 8x4 sparse | 1238 | **6113/7680 (79%)** | 0/32 | **31/206** | 4/8 | **3.11 MHz** | **none** | 135100 B |
 | 8x8 sparse | 2431 | **12019/7680 (156%)** | 0/32 | 31/206 | 4/8 | none | **PnR failed** | not packed |
+| 2x2 sparse + route pipeline | 144 | 511/7680 (6%) | 0/32 | 13/206 | 4/8 | **96.14 MHz** | none | 135100 B |
+| 4x4 sparse + route pipeline | 553 | 2299/7680 (29%) | 0/32 | 19/206 | 4/8 | **84.13 MHz** | none | 135100 B |
+| 8x4 sparse + route pipeline | 1238 | **6113/7680 (79%)** | 0/32 | **31/206** | 4/8 | **81.99 MHz** | none | 135100 B |
 
 The 8x4 design is the largest new fabric that fits HX8K: 6113/7680 LC (79%),
 31 I/O (clk, rst, three config pins, 17 inputs, 9 outputs), no combinational
@@ -520,6 +535,23 @@ The script treats that as a measured, expected fit failure (the optional
 nextpnr target; no larger device is invented here. The 8x8 image is still
 useful as a mapping/simulation scale point: it serial-loads and passes the same
 exhaustive check.
+
+The sparse+pipeline rows keep the sparse LC/IO/GB footprint and the same packed
+image, and add only the routing registers. That lifts the routed estimate from
+26.89 to **96.14 MHz** (2x2), from 6.32 to **84.13 MHz** (4x4), and from 3.11
+to **81.99 MHz** (8x4), at route latency 2/4/8. The 8x4 design still fits HX8K:
+6113/7680 LC (79%), 31/206 `SB_IO`, no loops. The comparison table:
+
+| Fabric / adder | Sparse LC | Sparse Fmax | Sparse latency | Sparse+pipeline LC | Sparse+pipeline Fmax | Sparse+pipeline latency |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2x2, 2-bit | 511/7680 | 26.89 MHz | 0 | 511/7680 | **96.14 MHz** | 2 |
+| 4x4, 4-bit | 2299/7680 | 6.32 MHz | 0 | 2299/7680 | **84.13 MHz** | 4 |
+| 8x4, 8-bit | 6113/7680 | 3.11 MHz | 0 | 6113/7680 | **81.99 MHz** | 8 |
+
+This is the measured Fmax-vs-latency scaling point for the combined mode. It is
+still a nextpnr routed estimate for one clock domain, not a board measurement,
+and the frequency gain is paid for in clock edges: an 8-bit 8x4 add now takes
+eight cycles instead of settling combinationally in the same cycle.
 
 The growth is monotone but not linear in tile count: config bits grow with
 `NTILES`, and the serial shift/config registers dominate the DFF count. The
@@ -630,7 +662,7 @@ all index-increasing). Its packed image is unchanged by the contract:
 python3 -m unittest discover -s fabric -p 'test_gen_fabric_config.py' -v
 ```
 
-74 tests cover the default 2x2 widths (`CONFIG_W=144`), the 4x4 widths
+77 tests cover the default 2x2 widths (`CONFIG_W=144`), the 4x4 widths
 (`CONFIG_W=617`), the 8x4/8x8 sparse scale widths (`CONFIG_W=1238`/`2431`),
 pool order, LUT parsing, the hand-mapped tile fields, an
 exhaustive Python evaluation of the packed image over all 32 input vectors (2x2)
@@ -643,7 +675,11 @@ behavior. Sparse tests cover the 144/553-bit widths, the local-pool slot order,
 mapping both checked-in adder specs under `--sparse`, exhaustive equivalence for
 both sparse images, the `--sparse` flag/spec-field agreement, rejection of a
 source outside the window, rejection of `--no-feedforward --sparse`, sparse
-header/map metadata, and sparse pipeline latency.
+header/map metadata, and sparse pipeline latency. The combined sparse+pipeline
+tests check that the three `*_sparse_pipe.json` specs keep the sparse packed
+image byte-for-byte, report route latency 2/4/8 with per-output
+`1/2/2`, `1/2/3/4/4`, and `1..8/8`, agree with `--sparse --pipeline` on the
+plain sparse specs, and emit both routing and pipe-latency header/map fields.
 
 The 8-bit scale tests check the 8x4 (`CONFIG_W=1238`) and 8x8 (`CONFIG_W=2431`)
 layouts, the 16 used carry-chain tiles and spare tiles, the t-1/t-2 carry
@@ -676,6 +712,8 @@ bash fpga_fabric_serial_demo.sh
 bash fpga_fabric_pipe_demo.sh
 bash fpga_fabric_pipe_route_demo.sh
 bash fpga_fabric_sparse_demo.sh
+bash fpga_fabric_sparse_pipe_demo.sh
+bash fpga_fabric_scale_demo.sh
 ```
 
 The first script generates the 2x2 image, compiles with `iverilog -g2005`, runs
@@ -711,6 +749,21 @@ The fifth script generates the two sparse/local images, compiles
 in, and runs the same exhaustive adder check: 32/32 vectors for 2x2 and 512/512
 for 4x4. Its PASS lines are distinct from the default serial bench.
 
+The sixth script is the combined measurement. It generates the three
+`*_sparse_pipe.json` images, checks their `.hex`/`bitstream.hex` are
+byte-identical to the sparse images, shifts each bitstream into
+`fpga_fabric_serial` with `SPARSE=1` and `PIPELINE=1`, and runs
+`tb_fpga_fabric_sparse_pipe_serial.v`: 32/32 (2x2, latency 2), 512/512 (4x4,
+latency 4), and 131072/131072 (8x4, latency 8) vectors. Each vector is checked
+at the generated per-output latency plus one hold edge, with a pre-latency
+observation required for every nonzero-latency output. The 8x4 run takes about
+17 s in `vvp` here.
+
+The seventh script loads the 8-bit adder scale images and runs
+`tb_fpga_fabric_adder8_serial.v`: all 131072 `(a,b,cin)` vectors for the 8x4
+(1238-bit, fits HX8K) and 8x8 (2431-bit, does not fit) sparse fabric. Both are
+combinational (latency 0); the 8x8 run is a simulation/mapping scale point.
+
 Measured PASS lines in this checkout:
 
 ```text
@@ -724,6 +777,11 @@ Measured PASS lines in this checkout:
 *** SERIAL BITSTREAM 4x4 ROUTING-PIPELINED ADDER TEST PASSED (512/512 vectors, max-latency=4, proofs=1446, 8192 checks, config=617 bits, LSB-first) ***
 *** SPARSE SERIAL BITSTREAM 2x2 2-BIT ADDER TEST PASSED (32/32 vectors, 96 checks, config=144 bits, window=4, LSB-first) ***
 *** SPARSE SERIAL BITSTREAM 4x4 4-BIT ADDER TEST PASSED (512/512 vectors, 2560 checks, config=553 bits, window=4, LSB-first) ***
+*** SPARSE ROUTING-PIPELINED SERIAL 2x2 2-BIT ADDER TEST PASSED (32/32 vectors, max-latency=2, proofs=58, 224 checks, config=144 bits, window=4, LSB-first) ***
+*** SPARSE ROUTING-PIPELINED SERIAL 4x4 4-BIT ADDER TEST PASSED (512/512 vectors, max-latency=4, proofs=1446, 8192 checks, config=553 bits, window=4, LSB-first) ***
+*** SPARSE ROUTING-PIPELINED SERIAL 8x4 8-BIT ADDER TEST PASSED (131072/131072 vectors, max-latency=8, proofs=430750, 6029312 checks, config=1238 bits, window=4, LSB-first) ***
+*** SPARSE SERIAL BITSTREAM 8x4 8-BIT ADDER TEST PASSED (131072/131072 vectors, 1179648 checks, config=1238 bits, window=4, latency=0, sim-cycles=27456, LSB-first) ***
+*** SPARSE SERIAL BITSTREAM 8x8 8-BIT ADDER TEST PASSED (131072/131072 vectors, 1179648 checks, config=2431 bits, window=4, latency=0, sim-cycles=28649, LSB-first) ***
 ```
 
 `448` = 32 vectors × 7 checked bits × 2 fabric instances (runtime-load and
@@ -734,7 +792,10 @@ registered-output pipelined `128` = 32 × 4 (2 checks for `s0` plus one for `s1`
 and `cout`), and `5632` = 512 × 11 (4+3+2+1+1 output-edge checks). For the
 routing pipeline, `224` = 32 × 7 checks-per-vector and `8192` = 512 × 16,
 where an output with latency `L` is checked at edges `L..L+1` (plus the
-pre-edge proof at earlier edges).
+pre-edge proof at earlier edges). The combined sparse+pipeline counts are the
+same for 2x2/4x4 because the sparse window routes the same carry edges; for the
+8x4 image, `6029312` = 131072 × 46, the sum of `L+2-L_o` validation edges over
+`L_o = 1..8,8` with `L = 8`.
 
 The exact compile command for the serial bench:
 
@@ -770,8 +831,9 @@ env -u LD_LIBRARY_PATH PNM_SYNTH_MEM_GB=8 YOSYS="$YOSYS" \
 
 The script caps address space with `prlimit` when available, else `ulimit -v`
 (the `prlimit` binary is absent in this checkout, so the measured runs used
-`ulimit -v 8388608`). It reports 13 rows because they answer different
-questions:
+`ulimit -v 8388608`). The table below covers the configured/runtime/serial rows;
+the 8x4/8x8 sparse scale rows and the sparse+pipeline rows are listed in the two
+tables above.
 
 | Variant | Hardware cells (Yosys total) | `SB_LUT4` | `SB_DFF*` | `SB_CARRY` | `SB_RAM40_4K` |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -840,8 +902,9 @@ mapping numbers.
 `FEEDFORWARD=1`), the fixed mapped adder (`STATIC_CONFIG=1`), the two fixed
 pipelined images (`fpga_fabric_pipe_top`), and the serial-config wrappers
 (`fpga_fabric_serial`, 2x2 and 4x4, with the plain, pipelined, routing-pipelined,
-and sparse/local images) on HX8K with nextpnr-ice40 0.11.1 + icepack, under an
-8 GiB address-space cap:
+sparse/local, and sparse+pipeline images) on HX8K with nextpnr-ice40 0.11.1 +
+icepack, under an 8 GiB address-space cap. The 8x4/8x8 scale rows and the combined
+8x4 row are in the fit table above:
 
 ```sh
 PNM_SYNTH_MEM_GB=8 bash fabric/pnr_fabric.sh
@@ -883,6 +946,8 @@ Measured HX8K results (target 50 MHz, auto-placed I/O, `--timing-allow-fail`):
 | **serial 4x4, routing-pipelined (`PIPELINE=1`)** | 2771/7680 (36%) | 0/32 | 19/206 (9%) | 4/8 (50%) | **78.06 MHz** | none | 135100 B |
 | serial 2x2, sparse/local (`SPARSE=1`, `WINDOW=4`) | 511/7680 (6%) | 0/32 | 13/206 (6%) | 4/8 (50%) | 26.89 MHz | none | 135100 B |
 | **serial 4x4, sparse/local (`SPARSE=1`, `WINDOW=4`)** | **2299/7680 (29%)** | 0/32 | 19/206 (9%) | 4/8 (50%) | 6.32 MHz | **none** | 135100 B |
+| serial 2x2, sparse+pipeline (`SPARSE=1`, `PIPELINE=1`) | 511/7680 (6%) | 0/32 | 13/206 (6%) | 4/8 (50%) | **96.14 MHz** | none | 135100 B |
+| **serial 4x4, sparse+pipeline (`SPARSE=1`, `PIPELINE=1`)** | **2299/7680 (29%)** | 0/32 | 19/206 (9%) | 4/8 (50%) | **84.13 MHz** | **none** | 135100 B |
 
 The runtime fabric now completes nextpnr timing analysis and reports an Fmax
 instead of `ERROR: Timing analysis failed due to combinational loops.` The
@@ -922,6 +987,13 @@ differences are nextpnr placement/routing variation, not a claim that sparse is
 faster. The measured sparse result is area reduction at 4x4, not a frequency
 gain.
 
+The sparse+pipeline rows keep the sparse LC/IO/GB footprint and the same packed
+image, and add only one routing register per tile output. That lifts the routed
+estimate from 26.89 to **96.14 MHz** (2x2) and from 6.32 to **84.13 MHz** (4x4);
+the 8x4 row goes from 3.11 to **81.99 MHz** and is in the fit table above. The
+price is route latency 2/4/8 clock edges, one per tile hop. These are nextpnr
+routed estimates for one clock domain, not board or throughput measurements.
+
 ### Pipelined-image tradeoff (measured)
 
 Setting `cfg[16]=1` costs two clock edges (2x2) or four (4x4) of
@@ -954,11 +1026,48 @@ adds only the 4/16 routing flops. The routed estimate improves from 27.91 to
 clock edges for the adders, with one cycle per tile hop. This is still a
 nextpnr estimate; it does not claim a board frequency or a throughput gain.
 
+### Sparse + routing pipeline (`SPARSE=1`, `PIPELINE=1`)
+
+The two modes compose directly. The sparse local pool taps `route_tile_out`,
+which is `pipe_q` when `PIPELINE=1`, so a downstream tile sees the previous
+`WINDOW` tile outputs only through the routing registers. The per-tile input
+muxes stay local, `CONFIG_W` stays the sparse width, and the packed image is
+unchanged: the three `*_sparse_pipe.json` specs produce `.hex` and
+`bitstream.hex` files byte-identical to their `*_sparse.json` counterparts.
+
+Latency is still one clock edge per tile hop, measured from applying external
+inputs to a valid external output:
+
+```text
+level(t)   = ff(t) + 1 + max(level(source tile), default 0)   # SPARSE=1, PIPELINE=1
+latency(o) = level(source tile selected by output o)
+image      = max over selected outputs
+```
+
+| Fabric / adder | Sparse combinational latency | Sparse+pipeline latency | Per-output route latency |
+| --- | ---: | ---: | --- |
+| 2x2, 2-bit | 0 | **2** | `s0=1, s1=2, cout=2` |
+| 4x4, 4-bit | 0 | **4** | `s0=1, s1=2, s2=3, s3=4, cout=4` |
+| 8x4, 8-bit | 0 | **8** | `s0=1, ..., s7=8, cout=8` |
+
+The 8x4 latency is the carry-chain depth: the two-LUT-per-bit adder places 16
+used tiles along the carry chain, so the deepest sum/cout path crosses eight
+tile hops. Spare tiles are still registered in the routing pipeline but do not
+feed any output, so they do not extend the input-to-output latency.
+
+`tb_fpga_fabric_sparse_pipe_serial.v` loads each sparse image into
+`fpga_fabric_serial` with `SPARSE=1` and `PIPELINE=1`, then for every vector
+checks the pre-edge state, steps to the generated per-output latency, and checks
+one further hold edge. It requires at least one pre-latency difference for every
+output with nonzero latency, so a sparse local window that bypassed the routing
+registers would fail the run. The PASS lines are in "Measured PASS lines" above,
+and the per-run check/proof counts are in the measured summary below.
+
 ## Measured summary
 
 | Check | Result |
 | --- | --- |
-| Generator unit tests | 74/74 `unittest` pass |
+| Generator unit tests | 77/77 `unittest` pass |
 | Adder self-check (2x2, parallel) | 32/32 vectors, 448 checks, PASS (runtime-load + fixed-config) |
 | LUT4+FF self-check | 16/16 addresses + FF select + reset, 22 checks, PASS |
 | Serial 2x2 self-check | 32/32 vectors, 96 checks, PASS (144-bit LSB-first bitstream + `cfg_load`) |
@@ -971,6 +1080,9 @@ nextpnr estimate; it does not claim a board frequency or a throughput gain.
 | Sparse 4x4 self-check | 512/512 vectors, 2560 checks, 553-bit LSB-first sparse bitstream + `cfg_load`, PASS |
 | Sparse 8x4 8-bit self-check | **131072/131072** vectors, 1,179,648 checks, 1238-bit LSB-first sparse bitstream + `cfg_load`, latency 0, PASS |
 | Sparse 8x8 8-bit self-check | **131072/131072** vectors, 1,179,648 checks, 2431-bit LSB-first sparse bitstream + `cfg_load`, latency 0, PASS |
+| Sparse+pipeline 2x2 self-check | 32/32 vectors, 224 checks, route latency 2 (per-output 1/2/2), 58 pre-latency proofs, PASS |
+| Sparse+pipeline 4x4 self-check | 512/512 vectors, 8192 checks, route latency 4 (per-output 1/2/3/4/4), 1446 pre-latency proofs, PASS |
+| Sparse+pipeline 8x4 8-bit self-check | **131072/131072** vectors, 6,029,312 checks, route latency 8 (per-output 1..8/8), 430750 pre-latency proofs, PASS |
 | Configuration | 2x2: 144 bits, 4 tiles, 11-source pool, 5 reserved select codes; 4x4: 617 bits, 16 tiles, 27-source pool, 5 reserved select codes; sparse 2x2: 144 bits, 11-source local pool; sparse 4x4: 553 bits, 15-source local pool; sparse 8x4: 1238 bits, 32 tiles, 23-source local pool; sparse 8x8: 2431 bits, 64 tiles |
 | Configured adder mapping | 10 `SB_LUT4`, 0 DFF, 0 CARRY, 0 BRAM (15 cells incl. scopeinfo) |
 | Configured pipelined 2x2 mapping | 10 `SB_LUT4`, 4 DFF, 0 CARRY, 0 BRAM (19 cells incl. 5 scopeinfo) |
@@ -986,6 +1098,9 @@ nextpnr estimate; it does not claim a board frequency or a throughput gain.
 | 4x4 sparse/local serial mapping | 1175 `SB_LUT4`, 1122 DFF, 0 CARRY, 0 BRAM (2314 cells incl. 17 scopeinfo) |
 | 8x4 sparse/local serial mapping | 3603 `SB_LUT4`, 2508 DFF, 0 CARRY, 0 BRAM (6144 cells incl. 33 scopeinfo) |
 | 8x8 sparse/local serial mapping | 7091 `SB_LUT4`, 4926 DFF, 0 CARRY, 0 BRAM (12082 cells incl. 65 scopeinfo) |
+| 2x2 sparse+pipeline serial mapping | 217 `SB_LUT4`, 296 DFF, 0 CARRY, 0 BRAM (518 cells incl. scopeinfo) |
+| 4x4 sparse+pipeline serial mapping | 1175 `SB_LUT4`, 1138 DFF, 0 CARRY, 0 BRAM (2330 cells incl. 17 scopeinfo) |
+| 8x4 sparse+pipeline serial mapping | 3603 `SB_LUT4`, 2540 DFF, 0 CARRY, 0 BRAM (6176 cells incl. 33 scopeinfo) |
 | Configured adder PnR (HX8K) | 12/7680 LC, 14/206 IO, no Fmax (combinational), no loops |
 | Configured pipelined 2x2 PnR (HX8K) | 12/7680 LC, 14/206 IO, 1/8 GB, **655.31 MHz**, no loops |
 | Configured pipelined 4x4 PnR (HX8K) | 22/7680 LC, 32/206 IO, 1/8 GB, **345.07 MHz**, no loops |
@@ -1000,6 +1115,9 @@ nextpnr estimate; it does not claim a board frequency or a throughput gain.
 | 4x4 sparse/local serial PnR | **2299/7680 LC**, 19/206 IO, 4/8 GB, 6.32 MHz routed Fmax, no loops |
 | 8x4 sparse/local serial PnR (8-bit scale) | **6113/7680 LC (79%)**, 31/206 IO, 4/8 GB, **3.11 MHz routed Fmax**, no loops, 135100 B `.bin` |
 | 8x8 sparse/local serial fit (optional) | **12019/7680 LC (156%)**, 31/206 IO, nextpnr placement fails (4339 LC over); measured fit failure, not routed |
+| 2x2 sparse+pipeline serial PnR | 511/7680 LC, 13/206 IO, 4/8 GB, **96.14 MHz routed Fmax**, no loops |
+| 4x4 sparse+pipeline serial PnR | **2299/7680 LC**, 19/206 IO, 4/8 GB, **84.13 MHz routed Fmax**, no loops |
+| 8x4 sparse+pipeline serial PnR (8-bit scale) | **6113/7680 LC (79%)**, 31/206 IO, 4/8 GB, **81.99 MHz routed Fmax**, no loops, 135100 B `.bin` |
 
 ## Caveats and non-claims
 
@@ -1044,19 +1162,22 @@ nextpnr estimate; it does not claim a board frequency or a throughput gain.
   not as a speedup of the runtime fabric. The **routing pipeline**
   (`PIPELINE=1`) is the like-for-like variant: same wrapper, same image, same
   511/2771 LC, +4/+16 DFF, and 95.62/78.06 MHz routed estimates at the cost of
-  2/4 clock edges of adder latency.
+  2/4 clock edges of adder latency. The combined sparse+pipeline mode keeps that
+  same trade at 96.14/84.13/81.99 MHz (2x2/4x4/8x4) with latency 2/4/8.
 - **Pipelining trades latency for frequency.** The routing-pipelined adders
-  produce a result after one cycle per tile hop (2 cycles for 2x2, 4 for 4x4),
-  not in the same cycle. The Fmax numbers are nextpnr routed estimates for one
-  clock domain; no sustained throughput, board, or power measurement exists.
+  produce a result after one cycle per tile hop (2 cycles for 2x2, 4 for 4x4,
+  8 for 8x4), not in the same cycle. The Fmax numbers are nextpnr routed
+  estimates for one clock domain; no sustained throughput, board, or power
+  measurement exists.
 - **No performance claim.** The 2-bit, 4-bit, and 8-bit adders are mapped
   correctness demos, not benchmarks. The PnR numbers are a resource/timing proxy
   on HX8K with auto-placed I/O. The non-pipelined runtime fabric's 26.66 MHz,
-  the plain serial rows' 27.91/6.36 MHz, and the 8x4 8-bit row's 3.11 MHz are
-  nextpnr routed estimates that miss the 50 MHz target; the routing-pipelined
-  rows' 95.62/78.06 MHz are estimates that clear it, at latency 2/4. The
-  configured combinational design has no interior timing paths; no board,
-  oscillator, power, or system throughput was measured.
+  the plain serial rows' 27.91/6.36 MHz, the sparse rows' 26.89/6.32/3.11 MHz,
+  and the 8x4 8-bit row's 3.11 MHz are nextpnr routed estimates that miss the
+  50 MHz target; the routing-pipelined rows' 95.62/78.06 MHz and the combined
+  sparse+pipeline rows' 96.14/84.13/81.99 MHz are estimates that clear it, at
+  latency 2/4/8. The configured combinational design has no interior timing
+  paths; no board, oscillator, power, or system throughput was measured.
 - **Bitstream size is device-fixed.** 135100 bytes is the packed HX8K image
   size, not the design's resource footprint.
 
@@ -1065,8 +1186,9 @@ nextpnr estimate; it does not claim a board frequency or a throughput gain.
 `reproduce.sh --self-check` includes every path this directory adds, and the
 non-self-check run executes the generator unit tests, `fpga_fabric_demo.sh`,
 `fpga_fabric_serial_demo.sh`, `fpga_fabric_pipe_demo.sh`,
-`fpga_fabric_pipe_route_demo.sh`, `fpga_fabric_sparse_demo.sh`, and
-`fpga_fabric_scale_demo.sh`. The existing OpenTile profile suite is unchanged:
+`fpga_fabric_pipe_route_demo.sh`, `fpga_fabric_sparse_demo.sh`,
+`fpga_fabric_sparse_pipe_demo.sh`, and `fpga_fabric_scale_demo.sh`. The existing
+OpenTile profile suite is unchanged:
 
 ```sh
 cd sim && go run ./cmd/pnmt hdl-profiles   # 8/8 still pass

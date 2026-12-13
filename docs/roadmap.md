@@ -383,6 +383,13 @@ concrete without conflating it with the OpenTile compute overlay.
   fabrics: `fabric/specs/adder8_8x4_sparse.json` (32 tiles, 1238-bit image) and
   `fabric/specs/adder8_8x8_sparse.json` (64 tiles, 2431-bit image); the unused
   tiles are constant spares.
+- Combined sparse+pipeline specs (`"routing": "sparse"`, `"window": 4`,
+  `"pipeline": true`): `fabric/specs/adder_2x2_sparse_pipe.json`,
+  `fabric/specs/adder4_4x4_sparse_pipe.json`, and
+  `fabric/specs/adder8_8x4_sparse_pipe.json` map the same netlists with
+  `SPARSE=1` + `PIPELINE=1`. Their `.hex`/`bitstream.hex` are byte-identical to
+  the plain sparse specs (route registers are elaboration, not configuration)
+  and their route latency is 2/4/8.
 - A `register_tiles` spec field (`true`, a tile-name list, or default `false`)
   that sets the per-tile registered-output bit `cfg[16]`. The generator emits
   `FABRIC_IMG_LATENCY`, `FABRIC_REGISTERED_TILES`, and per-output latency in the
@@ -411,6 +418,12 @@ concrete without conflating it with the OpenTile compute overlay.
 - A self-checking sparse bench (`fabric/tb_fpga_fabric_sparse_serial.v`) that
   instantiates `SPARSE=1`/the generated window, shifts the sparse bitstream, and
   re-checks 32/32 (2x2) and 512/512 (4x4) vectors with distinct PASS lines.
+- A self-checking combined sparse+pipeline bench
+  (`fabric/tb_fpga_fabric_sparse_pipe_serial.v`) that instantiates `SPARSE=1` +
+  `PIPELINE=1`, shifts the same sparse bitstream, and checks 32/32 (2x2,
+  latency 2), 512/512 (4x4, latency 4), and 131072/131072 (8x4, latency 8)
+  vectors at the generated per-output route latency, requiring a pre-latency
+  observation for every nonzero-latency output.
 - A self-checking 8-bit scale bench (`fabric/tb_fpga_fabric_adder8_serial.v`)
   that shifts the 8x4 (1238-bit) or 8x8 (2431-bit) sparse bitstream, pulses
   `cfg_load`, and checks all `2^17 = 131072` `(a,b,cin)` vectors against an
@@ -418,7 +431,7 @@ concrete without conflating it with the OpenTile compute overlay.
 - Reproducible commands: `bash fpga_fabric_demo.sh`,
   `bash fpga_fabric_serial_demo.sh`, `bash fpga_fabric_pipe_demo.sh`,
   `bash fpga_fabric_pipe_route_demo.sh`, `bash fpga_fabric_sparse_demo.sh`,
-  `bash fpga_fabric_scale_demo.sh`,
+  `bash fpga_fabric_sparse_pipe_demo.sh`, `bash fpga_fabric_scale_demo.sh`,
   `python3 -m unittest discover -s fabric -p 'test_gen_fabric_config.py' -v`,
   `PNM_SYNTH_MEM_GB=8 bash fabric/synth_fabric.sh`, and
   `PNM_SYNTH_MEM_GB=8 bash fabric/pnr_fabric.sh`.
@@ -444,7 +457,7 @@ concrete without conflating it with the OpenTile compute overlay.
   tile output in the routing pool, so no combinational tile-output-to-tile-input
   bypass exists. The route bench passes 2x2 32/32 (224 checks, max-latency 2,
   58 pre-latency proofs) and 4x4 512/512 (8192 checks, max-latency 4, 1446
-  pre-latency proofs). The generator suite is 74/74 tests.
+  pre-latency proofs). The generator suite is 77/77 tests.
 - Sparse/local routing (`SPARSE=1`, `WINDOW=4`) maps both checked-in adder
   specs and passes the same exhaustive checks: 2x2 32/32 (96 checks, 144-bit
   image) and 4x4 512/512 (2560 checks, 553-bit image, down from 617). The local
@@ -461,6 +474,12 @@ concrete without conflating it with the OpenTile compute overlay.
   (1,179,648 output checks) at latency 0 in `iverilog`/`vvp`. The unit suite
   exhausts the 8x4 image in Python and checks the 8x8 image over a structured
   subset (strided sweep plus edge/alternating operand patterns).
+- The combined sparse+pipeline mode keeps the sparse packed image and adds one
+  routing register per tile output. The bench passes 2x2 32/32 (224 checks,
+  max-latency 2, 58 pre-latency proofs), 4x4 512/512 (8192 checks, max-latency 4,
+  1446 proofs), and 8x4 131072/131072 (6,029,312 checks, max-latency 8, 430750
+  proofs) at the per-output route latency `s0=1..s7=8, cout=8`. A combinational
+  bypass around the routing registers would fail the pre-latency requirement.
 - The default runtime fabric is PnR-clean by construction: `FEEDFORWARD=1`
   masks same/higher-index tile outputs, so nextpnr completes timing analysis
   with no combinational loops and reports 26.66 MHz (routed estimate, target
@@ -495,7 +514,14 @@ concrete without conflating it with the OpenTile compute overlay.
   - 8x4 8-bit sparse/local serial runtime (`SPARSE=1`, `WINDOW=4`): 3603
     `SB_LUT4`, 2508 DFF, 0 CARRY, 0 BRAM (6144 cells incl. 33 `$scopeinfo`);
   - 8x8 8-bit sparse/local serial runtime (`SPARSE=1`, `WINDOW=4`): 7091
-    `SB_LUT4`, 4926 DFF, 0 CARRY, 0 BRAM (12082 cells incl. 65 `$scopeinfo`).
+    `SB_LUT4`, 4926 DFF, 0 CARRY, 0 BRAM (12082 cells incl. 65 `$scopeinfo`);
+  - 2x2 sparse+pipeline serial runtime (`SPARSE=1`, `PIPELINE=1`): 217 `SB_LUT4`,
+    296 DFF, 0 CARRY, 0 BRAM (518 cells incl. 5 `$scopeinfo`), +4 DFF over the
+    sparse row for the routing registers;
+  - 4x4 sparse+pipeline serial runtime (`SPARSE=1`, `PIPELINE=1`): 1175 `SB_LUT4`,
+    1138 DFF, 0 CARRY, 0 BRAM (2330 cells incl. 17 `$scopeinfo`), +16 DFF;
+  - 8x4 sparse+pipeline serial runtime (`SPARSE=1`, `PIPELINE=1`): 3603 `SB_LUT4`,
+    2540 DFF, 0 CARRY, 0 BRAM (6176 cells incl. 33 `$scopeinfo`), +32 DFF.
 - Optional routed point for the fixed mapped adder on iCE40 HX8K (nextpnr
   0.11.1, icepack): 12/7680 `ICESTORM_LC` (0%), 14/206 `SB_IO` (6%), 0/32 RAM,
   0/8 `SB_GB`, `No Fmax available` because the design is combinational.
@@ -530,6 +556,15 @@ concrete without conflating it with the OpenTile compute overlay.
   no BELs remaining. It is a measured fit failure and an optional row
   (`PNM_PNR_SCALE_8X8=1`), retained as a mapping/simulation scale point. HX8K is
   the largest iCE40 nextpnr target and no larger device is claimed.
+- Routed sparse+pipeline serial wrappers (`SPARSE=1`, `PIPELINE=1`, same sparse
+  image): 2x2 at 511/7680 LC (6%), 13/206 `SB_IO`, 4/8 `SB_GB`, **96.14 MHz**,
+  no loops; 4x4 at **2299/7680 LC (29%)**, 19/206 `SB_IO`, 4/8 `SB_GB`,
+  **84.13 MHz**, no loops; 8x4 at **6113/7680 LC (79%)**, 31/206 `SB_IO`, 4/8
+  `SB_GB`, **81.99 MHz**, no loops, 135100-byte packed `.bin`. These keep the
+  sparse LC/IO/GB footprint (and the sparse image) and add one routing register
+  per tile output, at adder latency 2/4/8. Compared with sparse combinational
+  (26.89/6.32/3.11 MHz), the routing pipeline raises the routed estimate to
+  96.14/84.13/81.99 MHz on the same footprint.
 - The `cfg[16]` pipelined images do **not** raise the runtime fabric's routed
   Fmax: the config-blind serial wrapper routes the pipelined image at exactly the
   plain numbers, 511/7680 LC / 27.91 MHz (2x2) and 2771/7680 LC / 6.36 MHz
@@ -571,6 +606,13 @@ concrete without conflating it with the OpenTile compute overlay.
   essentially unchanged Fmax (6.32 versus 6.36 MHz). The 2x2 sparse image stays
   144 bits / 511 LC. This is an area result, not a speedup or a commercial
   switchbox.
+- The combined sparse+pipeline mode (`SPARSE=1`, `PIPELINE=1`): same sparse
+  packed image and same LC/IO/GB footprint, +4/+16/+32 routing DFF, and route
+  latency 2/4/8; the routed estimate rises from 26.89/6.32/3.11 MHz (sparse
+  combinational) to 96.14/84.13/81.99 MHz at 2x2/4x4/8x4, with exhaustive
+  self-checks at those latencies. The 8x4 combined design still fits HX8K at
+  6113/7680 LC (79%) with no loops. This is a nextpnr routed estimate, not a
+  board or throughput claim.
 
 **Not claimed:** A general Verilog-to-bitstream toolchain, a
 synthesis/map/place-and-route/bitgen flow for arbitrary designs, a
@@ -597,7 +639,10 @@ reduction comes with no measured Fmax gain (6.32 versus 6.36 MHz). The 8-bit
 8x4 scale fabric is a mapping/routing proxy, not a benchmark: it misses the
 50 MHz target (3.11 MHz estimate), and the 8x8 fabric does not fit HX8K at all
 (156% LC). The 8-bit adder is still a hand-mapped two-LUT-per-bit ripple-carry
-design on a linear local window, not a general mapping flow.
+design on a linear local window, not a general mapping flow. The combined
+sparse+pipeline Fmax (96.14/84.13/81.99 MHz) is a nextpnr routed estimate paid
+for with 2/4/8 clock edges of latency; it is not a throughput, board, power, or
+zero-latency claim, and no fitting 8x8 device is claimed.
 
 - OpenTile ternary matvec example config exists and is measured
   (sim + iCE40 map + routed Fmax/derived latency; see README and
@@ -636,7 +681,9 @@ design on a linear local window, not a general mapping flow.
   and no combinational loops; the 4x4 serial fabric routes at 2771/7680 LC with
   a 6.36 MHz estimate; the 8-bit 8x4 sparse scale fabric routes at 6113/7680 LC
   (79%) with a 3.11 MHz estimate while the 8x8 sparse image maps to 156% LC and
-  does not fit; the legacy fully-connected crossbar is an experimental,
-  non-PnR-clean mode. It is an architecture demo, not the OpenTile overlay and
-  not a general FPGA toolchain; see the LUT-level fabric milestone above for
-  measured numbers and caveats.
+  does not fit. Combining `SPARSE=1` with the `PIPELINE=1` routing pipeline on
+  the same sparse image keeps the LC/IO/GB footprint and raises the 2x2/4x4/8x4
+  routed estimate to 96.14/84.13/81.99 MHz at adder latency 2/4/8; the legacy
+  fully-connected crossbar is an experimental, non-PnR-clean mode. It is an
+  architecture demo, not the OpenTile overlay and not a general FPGA toolchain;
+  see the LUT-level fabric milestone above for measured numbers and caveats.

@@ -53,6 +53,13 @@
 #            inputs, constants, and the previous WINDOW=4 tile outputs.  The
 #            4x4 image shrinks from 617 to 553 config bits.  This is a
 #            simplified connection-block stand-in, not a commercial switchbox.
+#   sparse2r  fpga_fabric_serial with SPARSE=1 and PIPELINE=1, 2x2
+#   sparse4r  fpga_fabric_serial with SPARSE=1 and PIPELINE=1, 4x4
+#   sparse8x4r fpga_fabric_serial with SPARSE=1 and PIPELINE=1, 8x4
+#            The combined point: the sparse local-window muxes plus one routing
+#            register per tile output.  The packed image is identical to the
+#            corresponding sparse row; only the netlist and route latency
+#            differ (2/4/8 clock edges for the adders).
 #
 # Optional environment:
 #   PNM_SYNTH_MEM_GB=N       address-space cap in GiB (default 8; 0 = no cap)
@@ -100,6 +107,12 @@ python3 fabric/gen_fabric_config.py \
     --spec fabric/specs/adder8_8x4_sparse.json --out "$GEN" --quiet
 python3 fabric/gen_fabric_config.py \
     --spec fabric/specs/adder8_8x8_sparse.json --out "$GEN" --quiet
+python3 fabric/gen_fabric_config.py \
+    --spec fabric/specs/adder_2x2_sparse_pipe.json --out "$GEN" --quiet
+python3 fabric/gen_fabric_config.py \
+    --spec fabric/specs/adder4_4x4_sparse_pipe.json --out "$GEN" --quiet
+python3 fabric/gen_fabric_config.py \
+    --spec fabric/specs/adder8_8x4_sparse_pipe.json --out "$GEN" --quiet
 
 # -- tool discovery ----------------------------------------------------------
 YOSYS=${YOSYS:-}
@@ -282,6 +295,12 @@ synth serial4s fpga_fabric_serial \
     "chparam -set ROWS 4 -set COLS 4 -set N_IN 9 -set N_OUT 5 -set SPARSE 1 fpga_fabric_serial;"
 synth serial8x4s fpga_fabric_serial \
     "chparam -set ROWS 8 -set COLS 4 -set N_IN 17 -set N_OUT 9 -set SPARSE 1 fpga_fabric_serial;"
+synth sparse2r fpga_fabric_serial \
+    "chparam -set SPARSE 1 -set PIPELINE 1 fpga_fabric_serial;"
+synth sparse4r fpga_fabric_serial \
+    "chparam -set ROWS 4 -set COLS 4 -set N_IN 9 -set N_OUT 5 -set SPARSE 1 -set PIPELINE 1 fpga_fabric_serial;"
+synth sparse8x4r fpga_fabric_serial \
+    "chparam -set ROWS 8 -set COLS 4 -set N_IN 17 -set N_OUT 9 -set SPARSE 1 -set PIPELINE 1 fpga_fabric_serial;"
 if [ "${PNM_PNR_SCALE_8X8:-0}" = "1" ]; then
     synth serial8x8s fpga_fabric_serial \
         "chparam -set ROWS 8 -set COLS 8 -set N_IN 17 -set N_OUT 9 -set SPARSE 1 fpga_fabric_serial;"
@@ -304,6 +323,9 @@ pnr serial4r
 pnr serial2s
 pnr serial4s
 pnr serial8x4s
+pnr sparse2r
+pnr sparse4r
+pnr sparse8x4r
 if [ "${PNM_PNR_SCALE_8X8:-0}" = "1" ]; then
     pnr serial8x8s
 fi
@@ -313,11 +335,12 @@ echo "LUT-level fabric, iCE40 HX8K place-and-route (nextpnr routed estimate)"
 echo "  images: adder_2x2 (144-bit config, 4 tiles); adder4_4x4 (617-bit config, 16 tiles)"
 echo "          sparse adder_2x2 (144-bit); sparse adder4_4x4 (553-bit)"
 echo "          sparse adder8_8x4 (1238-bit, 32 tiles); sparse adder8_8x8 (2431-bit, 64 tiles)"
+echo "          sparse+pipeline reuse the sparse images (route registers are RTL)"
 echo "  pcf: fabric/pnr_fabric.pcf"
 echo "  mapped cells = Yosys total including \$scopeinfo; LC/RAM/IO/GB = nextpnr utilization"
 printf "  %-10s %-6s %-5s %-5s %-5s %-5s %-5s %-16s %-14s %-11s %-13s %s\n" \
     "variant" "cells" "LUT4" "DFF" "CARRY" "RAM" "LC" "RAM" "IO" "GB" "Fmax" "loops"
-for name in fixed pipe2 pipe4 runtime full serial2 serial4 serial2p serial4p serial2r serial4r serial2s serial4s serial8x4s serial8x8s; do
+for name in fixed pipe2 pipe4 runtime full serial2 serial4 serial2p serial4p serial2r serial4r serial2s serial4s serial8x4s sparse2r sparse4r sparse8x4r serial8x8s; do
     [ -n "${S_CELLS[$name]:-}" ] || continue
     if [ "${P_LOOPS[$name]:-0}" = "1" ]; then
         loops="YES"
@@ -346,6 +369,10 @@ echo "  serial8x4s is the 8-bit-adder scale point (8x4 = 32 tiles, 1238-bit"
 echo "  image); it is the largest new fabric that fits HX8K.  Set"
 echo "  PNM_PNR_SCALE_8X8=1 to also attempt the 8x8 (64-tile, 2431-bit) row;"
 echo "  it does not fit HX8K and is reported as a measured fit failure."
+echo "  sparse2r/sparse4r/sparse8x4r combine SPARSE=1 with PIPELINE=1: same"
+echo "  packed image as the sparse rows, +NTILES routing DFF, and adder latency"
+echo "  2/4/8 (one cycle per tile hop).  Their Fmax is the sparse+pipeline"
+echo "  runtime estimate."
 echo "  serial rows use the shift-register config path; a parallel 4x4 config bus"
 echo "  (617 cfg pins) would exceed the HX8K's 206 I/O."
 echo "  packed bitstream (device-fixed size): fixed=${P_BIN[fixed]:-?}, runtime=${P_BIN[runtime]:-?}"
@@ -392,6 +419,15 @@ if [ "${P_OK[serial8x4s]:-0}" != "1" ] || [ "${P_LOOPS[serial8x4s]:-0}" != "0" ]
     echo "pnr_fabric: 8x4 serial scale fabric is not PnR-clean" >&2
     STATUS=1
 fi
+# The combined sparse+pipeline rows must route loop-free.  sparse8x4r is also
+# the 8x4 fit check for the combined mode: it must place on HX8K (the plain
+# 8x4 sparse row already fits at about 79% LC).
+for name in sparse2r sparse4r sparse8x4r; do
+    if [ "${P_OK[$name]:-0}" != "1" ] || [ "${P_LOOPS[$name]:-0}" != "0" ]; then
+        echo "pnr_fabric: $name sparse+pipeline fabric is not PnR-clean" >&2
+        STATUS=1
+    fi
+done
 # The optional 8x8 row is expected not to fit HX8K; it is measured, not required.
 if [ "${PNM_PNR_SCALE_8X8:-0}" = "1" ] && [ "${P_OK[serial8x8s]:-0}" = "1" ]; then
     echo "pnr_fabric: warning: 8x8 scale fabric unexpectedly fit HX8K" >&2

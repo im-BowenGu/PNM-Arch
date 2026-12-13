@@ -100,6 +100,17 @@ config bits and from 2771 to 2299 LC, with essentially unchanged routed Fmax
 (6.32 versus 6.36 MHz); the 2x2 sparse image is the same 144 bits and 511 LC.
 That is an area result, not a speedup, and it is not a commercial switchbox.
 
+The sparse local routing composes with the routing pipeline: `SPARSE=1` +
+`PIPELINE=1` keeps the sparse image byte-for-byte, adds only one register per
+tile output (+4/+16/+32 DFF), and raises the routed estimate from
+26.89/6.32/3.11 MHz (sparse combinational) to **96.14/84.13/81.99 MHz** at
+2x2/4x4/8x4. The price is route latency 2/4/8 clock edges, one per tile hop;
+the self-checking bench observes the pre-latency state for every nonzero-latency
+output, so no combinational bypass is hidden. The combined 8x4 design still fits
+HX8K at 6113/7680 LC (79%) with no loops. These are nextpnr routed estimates,
+not board or throughput claims; the 8x8 fabric remains a mapping/simulation
+scale point that does not fit HX8K.
+
 The scaling evidence is an 8-bit ripple-carry adder (17 inputs, 9 outputs,
 two LUTs per bit, 16 used tiles laid along the carry chain) mapped on an 8x4
 (32-tile, 1238-bit image) and an 8x8 (64-tile, 2431-bit image) sparse fabric.

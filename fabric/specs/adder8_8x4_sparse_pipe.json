@@ -1,0 +1,404 @@
+{
+  "name": "adder8_8x4_sparse_pipe",
+  "description": "8-bit ripple-carry adder on an 8x4 LUT4+FF fabric with sparse/local input routing (window 4) and the routing pipeline (PIPELINE=1; latency 8).",
+  "rows": 8,
+  "cols": 4,
+  "inputs": [
+    "a0",
+    "b0",
+    "a1",
+    "b1",
+    "a2",
+    "b2",
+    "a3",
+    "b3",
+    "a4",
+    "b4",
+    "a5",
+    "b5",
+    "a6",
+    "b6",
+    "a7",
+    "b7",
+    "cin"
+  ],
+  "outputs": [
+    "s0",
+    "s1",
+    "s2",
+    "s3",
+    "s4",
+    "s5",
+    "s6",
+    "s7",
+    "cout"
+  ],
+  "tiles": [
+    {
+      "name": "t0_s0",
+      "inputs": [
+        "a0",
+        "b0",
+        "cin",
+        "zero"
+      ],
+      "lut": "0x9696",
+      "ff": 0
+    },
+    {
+      "name": "t1_c1",
+      "inputs": [
+        "a0",
+        "b0",
+        "cin",
+        "zero"
+      ],
+      "lut": "0xE8E8",
+      "ff": 0
+    },
+    {
+      "name": "t2_s1",
+      "inputs": [
+        "a1",
+        "b1",
+        "t1_c1",
+        "zero"
+      ],
+      "lut": "0x9696",
+      "ff": 0
+    },
+    {
+      "name": "t3_c2",
+      "inputs": [
+        "a1",
+        "b1",
+        "t1_c1",
+        "zero"
+      ],
+      "lut": "0xE8E8",
+      "ff": 0
+    },
+    {
+      "name": "t4_s2",
+      "inputs": [
+        "a2",
+        "b2",
+        "t3_c2",
+        "zero"
+      ],
+      "lut": "0x9696",
+      "ff": 0
+    },
+    {
+      "name": "t5_c3",
+      "inputs": [
+        "a2",
+        "b2",
+        "t3_c2",
+        "zero"
+      ],
+      "lut": "0xE8E8",
+      "ff": 0
+    },
+    {
+      "name": "t6_s3",
+      "inputs": [
+        "a3",
+        "b3",
+        "t5_c3",
+        "zero"
+      ],
+      "lut": "0x9696",
+      "ff": 0
+    },
+    {
+      "name": "t7_c4",
+      "inputs": [
+        "a3",
+        "b3",
+        "t5_c3",
+        "zero"
+      ],
+      "lut": "0xE8E8",
+      "ff": 0
+    },
+    {
+      "name": "t8_s4",
+      "inputs": [
+        "a4",
+        "b4",
+        "t7_c4",
+        "zero"
+      ],
+      "lut": "0x9696",
+      "ff": 0
+    },
+    {
+      "name": "t9_c5",
+      "inputs": [
+        "a4",
+        "b4",
+        "t7_c4",
+        "zero"
+      ],
+      "lut": "0xE8E8",
+      "ff": 0
+    },
+    {
+      "name": "t10_s5",
+      "inputs": [
+        "a5",
+        "b5",
+        "t9_c5",
+        "zero"
+      ],
+      "lut": "0x9696",
+      "ff": 0
+    },
+    {
+      "name": "t11_c6",
+      "inputs": [
+        "a5",
+        "b5",
+        "t9_c5",
+        "zero"
+      ],
+      "lut": "0xE8E8",
+      "ff": 0
+    },
+    {
+      "name": "t12_s6",
+      "inputs": [
+        "a6",
+        "b6",
+        "t11_c6",
+        "zero"
+      ],
+      "lut": "0x9696",
+      "ff": 0
+    },
+    {
+      "name": "t13_c7",
+      "inputs": [
+        "a6",
+        "b6",
+        "t11_c6",
+        "zero"
+      ],
+      "lut": "0xE8E8",
+      "ff": 0
+    },
+    {
+      "name": "t14_s7",
+      "inputs": [
+        "a7",
+        "b7",
+        "t13_c7",
+        "zero"
+      ],
+      "lut": "0x9696",
+      "ff": 0
+    },
+    {
+      "name": "t15_cout",
+      "inputs": [
+        "a7",
+        "b7",
+        "t13_c7",
+        "zero"
+      ],
+      "lut": "0xE8E8",
+      "ff": 0
+    },
+    {
+      "name": "t16_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t17_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t18_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t19_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t20_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t21_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t22_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t23_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t24_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t25_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t26_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t27_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t28_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t29_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t30_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t31_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    }
+  ],
+  "output_select": [
+    "t0_s0",
+    "t2_s1",
+    "t4_s2",
+    "t6_s3",
+    "t8_s4",
+    "t10_s5",
+    "t12_s6",
+    "t14_s7",
+    "t15_cout"
+  ],
+  "routing": "sparse",
+  "window": 4,
+  "pipeline": true
+}

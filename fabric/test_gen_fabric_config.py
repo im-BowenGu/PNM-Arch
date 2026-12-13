@@ -28,6 +28,9 @@ SPEC_SPARSE_PATH = HERE / "specs" / "adder_2x2_sparse.json"
 SPEC4_SPARSE_PATH = HERE / "specs" / "adder4_4x4_sparse.json"
 SPEC8_8X4_PATH = HERE / "specs" / "adder8_8x4_sparse.json"
 SPEC8_8X8_PATH = HERE / "specs" / "adder8_8x8_sparse.json"
+SPEC_SPARSE_PIPE_PATH = HERE / "specs" / "adder_2x2_sparse_pipe.json"
+SPEC4_SPARSE_PIPE_PATH = HERE / "specs" / "adder4_4x4_sparse_pipe.json"
+SPEC8_8X4_SPARSE_PIPE_PATH = HERE / "specs" / "adder8_8x4_sparse_pipe.json"
 
 
 def load_spec() -> dict:
@@ -68,6 +71,18 @@ def load_spec8_8x4() -> dict:
 
 def load_spec8_8x8() -> dict:
     return json.loads(SPEC8_8X8_PATH.read_text())
+
+
+def load_spec_sparse_pipe() -> dict:
+    return json.loads(SPEC_SPARSE_PIPE_PATH.read_text())
+
+
+def load_spec4_sparse_pipe() -> dict:
+    return json.loads(SPEC4_SPARSE_PIPE_PATH.read_text())
+
+
+def load_spec8_8x4_sparse_pipe() -> dict:
+    return json.loads(SPEC8_8X4_SPARSE_PIPE_PATH.read_text())
 
 
 def combinational_eval(plan: dict, ext_values: dict[str, int]) -> dict[str, int]:
@@ -772,6 +787,82 @@ class SparseRoutingTests(unittest.TestCase):
                 default = g.build_config(spec)
                 sparse = g.build_config(spec, sparse=True)
                 self.assertNotEqual(default["config"], sparse["config"])
+
+
+class SparsePipelineTests(unittest.TestCase):
+    """Combined SPARSE=1 + PIPELINE=1 (local window + routing registers)."""
+
+    CASES = (
+        (SPEC_SPARSE_PATH, SPEC_SPARSE_PIPE_PATH, 2, [1, 2, 2]),
+        (SPEC4_SPARSE_PATH, SPEC4_SPARSE_PIPE_PATH, 4, [1, 2, 3, 4, 4]),
+        (
+            SPEC8_8X4_PATH,
+            SPEC8_8X4_SPARSE_PIPE_PATH,
+            8,
+            [1, 2, 3, 4, 5, 6, 7, 8, 8],
+        ),
+    )
+
+    def test_combined_specs_keep_the_sparse_image_and_add_route_latency(self):
+        for base_path, combo_path, latency, out_lat in self.CASES:
+            with self.subTest(name=combo_path.stem):
+                base = g.build_config(json.loads(base_path.read_text()))
+                combo = g.build_config(json.loads(combo_path.read_text()))
+                self.assertTrue(combo["sparse"])
+                self.assertTrue(combo["pipeline"])
+                self.assertEqual(combo["routing"], "sparse")
+                self.assertEqual(combo["window"], 4)
+                # The routing registers are elaboration, not configuration bits.
+                self.assertEqual(combo["config"], base["config"])
+                self.assertEqual(
+                    g.format_bitstream(combo), g.format_bitstream(base)
+                )
+                self.assertEqual(combo["layout"]["config_w"], base["layout"]["config_w"])
+                # The cfg[16] tile pipeline stays unused; the route latency is
+                # one edge per tile hop plus the carry-chain depth.
+                self.assertEqual(combo["latency"], 0)
+                self.assertEqual(combo["registered_tiles"], [])
+                self.assertEqual(combo["pipe_latency"], latency)
+                self.assertEqual(combo["pipe_output_latency"], out_lat)
+
+    def test_combined_flags_match_the_combined_specs(self):
+        for base_path, combo_path, latency, out_lat in self.CASES:
+            with self.subTest(name=combo_path.stem):
+                from_flags = g.build_config(
+                    json.loads(base_path.read_text()), sparse=True, pipeline=True
+                )
+                from_spec = g.build_config(json.loads(combo_path.read_text()))
+                self.assertEqual(from_flags["config"], from_spec["config"])
+                self.assertEqual(from_flags["pipe_latency"], latency)
+                self.assertEqual(from_spec["pipe_latency"], latency)
+                self.assertEqual(from_flags["pipe_output_latency"], out_lat)
+                self.assertEqual(from_spec["pipe_output_latency"], out_lat)
+
+    def test_combined_header_and_map_report_both_modes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = g.build_config(load_spec8_8x4_sparse_pipe())
+            paths = g.write_outputs(plan, Path(tmp), str(SPEC8_8X4_SPARSE_PIPE_PATH))
+            header = paths["vh"].read_text()
+            self.assertIn("localparam integer FABRIC_ROUTING_SPARSE = 1;", header)
+            self.assertIn("localparam integer FABRIC_PIPELINE_ROUTING = 1;", header)
+            self.assertIn("localparam integer FABRIC_CONFIG_W = 1238;", header)
+            self.assertIn("localparam integer FABRIC_IMG_LATENCY = 0;", header)
+            self.assertIn("localparam integer FABRIC_IMG_PIPE_LATENCY = 8;", header)
+            self.assertIn(
+                "localparam [FABRIC_N_OUT*4-1:0] FABRIC_PIPE_OUTPUT_LATENCY = "
+                "36'h887654321;",
+                header,
+            )
+            self.assertIn(
+                "localparam integer FABRIC_OUT_PIPE_LAT_8 = 8;", header
+            )
+            map_text = paths["map"].read_text()
+            self.assertIn("routing:    sparse/local window", map_text)
+            self.assertIn("pipe lat:   8 clock edges", map_text)
+            self.assertIn(
+                "per-output: s0=1, s1=2, s2=3, s3=4, s4=5, s5=6, s6=7, s7=8, cout=8",
+                map_text,
+            )
 
 
 class Adder8ScaleTests(unittest.TestCase):

@@ -118,6 +118,7 @@ if [ "$SELF_CHECK" = 1 ]; then
         "$ROOT/fabric/tb_fpga_fabric.v" \
         "$ROOT/fabric/tb_fpga_fabric_serial.v" \
         "$ROOT/fabric/tb_fpga_fabric_sparse_serial.v" \
+        "$ROOT/fabric/tb_fpga_fabric_sparse_pipe_serial.v" \
         "$ROOT/fabric/tb_fpga_fabric_adder8_serial.v" \
         "$ROOT/fabric/tb_fpga_fabric_pipe.v" \
         "$ROOT/fabric/tb_fpga_fabric_pipe_route.v" \
@@ -133,6 +134,9 @@ if [ "$SELF_CHECK" = 1 ]; then
         "$ROOT/fabric/specs/adder4_4x4_sparse.json" \
         "$ROOT/fabric/specs/adder8_8x4_sparse.json" \
         "$ROOT/fabric/specs/adder8_8x8_sparse.json" \
+        "$ROOT/fabric/specs/adder_2x2_sparse_pipe.json" \
+        "$ROOT/fabric/specs/adder4_4x4_sparse_pipe.json" \
+        "$ROOT/fabric/specs/adder8_8x4_sparse_pipe.json" \
         "$ROOT/fabric/synth_fabric.sh" \
         "$ROOT/fabric/pnr_fabric.sh" \
         "$ROOT/fabric/pnr_fabric.pcf" \
@@ -142,6 +146,7 @@ if [ "$SELF_CHECK" = 1 ]; then
         "$ROOT/fpga_fabric_pipe_demo.sh" \
         "$ROOT/fpga_fabric_pipe_route_demo.sh" \
         "$ROOT/fpga_fabric_sparse_demo.sh" \
+        "$ROOT/fpga_fabric_sparse_pipe_demo.sh" \
         "$ROOT/fpga_fabric_scale_demo.sh" \
         "$ROOT/synth_tile.sh" \
         "$ROOT/synth_compare.sh" \
@@ -287,6 +292,8 @@ if command -v "$IVERILOG" >/dev/null 2>&1; then
         bash "$ROOT/fpga_fabric_pipe_route_demo.sh"
     run "LUT-level fabric sparse/local routing, 2x2+4x4 (iverilog+vvp)" \
         bash "$ROOT/fpga_fabric_sparse_demo.sh"
+    run "LUT-level fabric sparse+pipeline routing, 2x2+4x4+8x4 (iverilog+vvp)" \
+        bash "$ROOT/fpga_fabric_sparse_pipe_demo.sh"
     run "LUT-level fabric 8-bit adder scale, 8x4+8x8 (iverilog+vvp)" \
         bash "$ROOT/fpga_fabric_scale_demo.sh"
     run "assembly builder (node_bf16 board, vvp)" python3 "$ROOT/implementations/build_asm.py" "$ROOT/implementations/boards/node_bf16.json"

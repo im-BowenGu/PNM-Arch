@@ -22,7 +22,9 @@
 #                             the packed image is unchanged.  Sparse/local rows
 #                             set SPARSE=1: the per-tile input muxes shrink to
 #                             the local window, while the external output muxes
-#                             keep the full pool.
+#                             keep the full pool.  Sparse+pipeline rows combine
+#                             SPARSE=1 with PIPELINE=1: the sparse muxes plus one
+#                             routing register per tile output.
 #   fpga_fabric_pipe_top      STATIC_CONFIG=1 with the generated pipelined
 #                             image (every tile cfg[16]=1).  This is the real
 #                             configured pipeline: Yosys sees the registers.
@@ -67,6 +69,12 @@ python3 fabric/gen_fabric_config.py \
     --spec fabric/specs/adder8_8x4_sparse.json --out "$GEN" --quiet
 python3 fabric/gen_fabric_config.py \
     --spec fabric/specs/adder8_8x8_sparse.json --out "$GEN" --quiet
+python3 fabric/gen_fabric_config.py \
+    --spec fabric/specs/adder_2x2_sparse_pipe.json --out "$GEN" --quiet
+python3 fabric/gen_fabric_config.py \
+    --spec fabric/specs/adder4_4x4_sparse_pipe.json --out "$GEN" --quiet
+python3 fabric/gen_fabric_config.py \
+    --spec fabric/specs/adder8_8x4_sparse_pipe.json --out "$GEN" --quiet
 
 # -- tool discovery ----------------------------------------------------------
 YOSYS=${YOSYS:-}
@@ -236,11 +244,34 @@ parse_stat "$GEN/serial_8x8_sparse.yosys.log"
 serial8x8s_cells=$cells serial8x8s_lut4=$lut4 serial8x8s_dff=$dff serial8x8s_carry=$carry serial8x8s_ram=$ram serial8x8s_scope=$scope
 serial8x8s_hw=$((serial8x8s_cells - serial8x8s_scope))
 
+# Combined sparse/local + routing pipeline (SPARSE=1, PIPELINE=1).  These keep
+# the sparse input muxes (and therefore the sparse configuration width) and add
+# one routing register per tile output.  They are the mapping half of the
+# measured sparse+pipeline scaling point.
+run_top fpga_fabric_serial "$GEN/sparse_2x2_pipe_route.yosys.log" \
+    "chparam -set SPARSE 1 -set PIPELINE 1 fpga_fabric_serial;"
+parse_stat "$GEN/sparse_2x2_pipe_route.yosys.log"
+sparse2r_cells=$cells sparse2r_lut4=$lut4 sparse2r_dff=$dff sparse2r_carry=$carry sparse2r_ram=$ram sparse2r_scope=$scope
+sparse2r_hw=$((sparse2r_cells - sparse2r_scope))
+
+run_top fpga_fabric_serial "$GEN/sparse_4x4_pipe_route.yosys.log" \
+    "chparam -set ROWS 4 -set COLS 4 -set N_IN 9 -set N_OUT 5 -set SPARSE 1 -set PIPELINE 1 fpga_fabric_serial;"
+parse_stat "$GEN/sparse_4x4_pipe_route.yosys.log"
+sparse4r_cells=$cells sparse4r_lut4=$lut4 sparse4r_dff=$dff sparse4r_carry=$carry sparse4r_ram=$ram sparse4r_scope=$scope
+sparse4r_hw=$((sparse4r_cells - sparse4r_scope))
+
+run_top fpga_fabric_serial "$GEN/sparse_8x4_pipe_route.yosys.log" \
+    "chparam -set ROWS 8 -set COLS 4 -set N_IN 17 -set N_OUT 9 -set SPARSE 1 -set PIPELINE 1 fpga_fabric_serial;"
+parse_stat "$GEN/sparse_8x4_pipe_route.yosys.log"
+sparse8x4r_cells=$cells sparse8x4r_lut4=$lut4 sparse8x4r_dff=$dff sparse8x4r_carry=$carry sparse8x4r_ram=$ram sparse8x4r_scope=$scope
+sparse8x4r_hw=$((sparse8x4r_cells - sparse8x4r_scope))
+
 echo ""
 echo "LUT-level fabric, iCE40 mapping (Yosys 0.51, no ABC, no PnR)"
 echo "  images: adder_2x2 (144-bit config, 4 tiles); adder4_4x4 (617-bit config, 16 tiles)"
 echo "          sparse adder_2x2 (144-bit); sparse adder4_4x4 (553-bit);"
 echo "          sparse adder8_8x4 (1238-bit, 32 tiles); sparse adder8_8x8 (2431-bit, 64 tiles)"
+echo "          sparse+pipeline reuse the sparse images (route registers are RTL)"
 printf "  %-46s %-38s %s\n" "variant" "hardware cells (Yosys total)" "SB_LUT4 / SB_DFF* / SB_CARRY / SB_RAM40"
 printf "  %-46s %-38s %s\n" \
     "configured adder (STATIC_CONFIG=1)" \
@@ -302,6 +333,18 @@ printf "  %-46s %-38s %s\n" \
     "8x8 serial runtime, sparse/local (SPARSE=1, W=4)" \
     "$serial8x8s_hw ($serial8x8s_cells incl. $serial8x8s_scope scopeinfo)" \
     "$serial8x8s_lut4 / $serial8x8s_dff / $serial8x8s_carry / $serial8x8s_ram"
+printf "  %-46s %-38s %s\n" \
+    "2x2 serial runtime, sparse+pipeline (SPARSE=1, P=1)" \
+    "$sparse2r_hw ($sparse2r_cells incl. $sparse2r_scope scopeinfo)" \
+    "$sparse2r_lut4 / $sparse2r_dff / $sparse2r_carry / $sparse2r_ram"
+printf "  %-46s %-38s %s\n" \
+    "4x4 serial runtime, sparse+pipeline (SPARSE=1, P=1)" \
+    "$sparse4r_hw ($sparse4r_cells incl. $sparse4r_scope scopeinfo)" \
+    "$sparse4r_lut4 / $sparse4r_dff / $sparse4r_carry / $sparse4r_ram"
+printf "  %-46s %-38s %s\n" \
+    "8x4 serial runtime, sparse+pipeline (SPARSE=1, P=1)" \
+    "$sparse8x4r_hw ($sparse8x4r_cells incl. $sparse8x4r_scope scopeinfo)" \
+    "$sparse8x4r_lut4 / $sparse8x4r_dff / $sparse8x4r_carry / $sparse8x4r_ram"
 echo "  (pre-place-and-route mapping proxy; no ABC, board, timing, or power)"
 echo "  configured pipeline rows set cfg[16]=1 and let Yosys fold the image;"
 echo "  the serial runtime rows are config-blind and add no pipeline hardware."
@@ -320,3 +363,6 @@ echo "        $GEN/serial_2x2_sparse.yosys.log"
 echo "        $GEN/serial_4x4_sparse.yosys.log"
 echo "        $GEN/serial_8x4_sparse.yosys.log"
 echo "        $GEN/serial_8x8_sparse.yosys.log"
+echo "        $GEN/sparse_2x2_pipe_route.yosys.log"
+echo "        $GEN/sparse_4x4_pipe_route.yosys.log"
+echo "        $GEN/sparse_8x4_pipe_route.yosys.log"
