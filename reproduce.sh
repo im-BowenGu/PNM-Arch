@@ -68,6 +68,7 @@ if [ "$SELF_CHECK" = 1 ]; then
         "$HDL/core/bf16_fp.vh" "$HDL/core/fma_core.v" \
         "$HDL/core/arith_unit.v" \
         "$HDL/core/gemma_decoder_block.v" "$HDL/core/node.v" \
+        "$HDL/core/tb_node_stream.v" \
         "$HDL/core/moe_gating.v" "$HDL/core/gating_asic.v" \
         "$HDL/core/tb_gating_modes.v" "$HDL/core/tb_gating_server.v" \
         "$HDL/core/mgmt_bridge.v" "$HDL/core/tb_mgmt_bridge.v" \
@@ -93,6 +94,63 @@ if [ "$SELF_CHECK" = 1 ]; then
         "$HDL/core/ternary_acc.v" "$HDL/core/tb_ternary_acc.v" \
         "$HDL/core/ternary_acc_array.v" "$HDL/core/tb_ternary_acc_array.v" \
         "$HDL/core/node_mem_reference_test.py" \
+        "$HDL/core/node_mem_bram.v" \
+        "$ROOT/implementations/profiles/ternary_matvec_tile.v" \
+        "$ROOT/implementations/profiles/tb_ternary_matvec_tile.v" \
+        "$ROOT/implementations/profiles/open_tile_array.v" \
+        "$ROOT/implementations/profiles/tb_open_tile_array.v" \
+        "$ROOT/implementations/profiles/gen_tile_config.py" \
+        "$ROOT/implementations/profiles/test_gen_tile_config.py" \
+        "$ROOT/implementations/profiles/tb_tile_config_image.v" \
+        "$ROOT/implementations/profiles/specs/ternary_8x4.json" \
+        "$ROOT/implementations/profiles/specs/binpres_8x4.json" \
+        "$ROOT/implementations/profiles/README.md" \
+        "$ROOT/implementations/profiles/pnr_ice40.pcf" \
+        "$ROOT/implementations/profiles/pnr_ice40.md" \
+        "$ROOT/fabric" \
+        "$ROOT/fabric/lut4_ff.v" \
+        "$ROOT/fabric/fpga_fabric.v" \
+        "$ROOT/fabric/fabric_layout.vh" \
+        "$ROOT/fabric/fpga_fabric_serial.v" \
+        "$ROOT/fabric/fpga_fabric_adder_top.v" \
+        "$ROOT/fabric/fpga_fabric_adder_rt_top.v" \
+        "$ROOT/fabric/fpga_fabric_pipe_top.v" \
+        "$ROOT/fabric/tb_fpga_fabric.v" \
+        "$ROOT/fabric/tb_fpga_fabric_serial.v" \
+        "$ROOT/fabric/tb_fpga_fabric_sparse_serial.v" \
+        "$ROOT/fabric/tb_fpga_fabric_adder8_serial.v" \
+        "$ROOT/fabric/tb_fpga_fabric_pipe.v" \
+        "$ROOT/fabric/tb_fpga_fabric_pipe_route.v" \
+        "$ROOT/fabric/gen_fabric_config.py" \
+        "$ROOT/fabric/test_gen_fabric_config.py" \
+        "$ROOT/fabric/specs/adder_2x2.json" \
+        "$ROOT/fabric/specs/adder4_4x4.json" \
+        "$ROOT/fabric/specs/adder_2x2_pipe.json" \
+        "$ROOT/fabric/specs/adder4_4x4_pipe.json" \
+        "$ROOT/fabric/specs/adder_2x2_pipe_route.json" \
+        "$ROOT/fabric/specs/adder4_4x4_pipe_route.json" \
+        "$ROOT/fabric/specs/adder_2x2_sparse.json" \
+        "$ROOT/fabric/specs/adder4_4x4_sparse.json" \
+        "$ROOT/fabric/specs/adder8_8x4_sparse.json" \
+        "$ROOT/fabric/specs/adder8_8x8_sparse.json" \
+        "$ROOT/fabric/synth_fabric.sh" \
+        "$ROOT/fabric/pnr_fabric.sh" \
+        "$ROOT/fabric/pnr_fabric.pcf" \
+        "$ROOT/fabric/README.md" \
+        "$ROOT/fpga_fabric_demo.sh" \
+        "$ROOT/fpga_fabric_serial_demo.sh" \
+        "$ROOT/fpga_fabric_pipe_demo.sh" \
+        "$ROOT/fpga_fabric_pipe_route_demo.sh" \
+        "$ROOT/fpga_fabric_sparse_demo.sh" \
+        "$ROOT/fpga_fabric_scale_demo.sh" \
+        "$ROOT/synth_tile.sh" \
+        "$ROOT/synth_compare.sh" \
+        "$ROOT/pnr_ice40.sh" \
+        "$ROOT/pnr_array_ice40.sh" \
+        "$ROOT/tile_report.sh" \
+        "$ROOT/tile_cfg_report.sh" \
+        "$ROOT/tile_array_report.sh" \
+        "$ROOT/tile_program_demo.sh" \
         "$ROOT/implementations/boards/node_bf16.json" \
         "$ROOT/implementations/boards/node_int8.json" \
         "$ROOT/implementations/boards/node_ternary.json" \
@@ -204,6 +262,33 @@ if command -v "$IVERILOG" >/dev/null 2>&1; then
     run "node compute ASIC (8x16 INT8 exact, vvp)" python3 "$HDL/core/node_reference_test.py" --cu 4
     run "node compute ASIC (8x16 ternary BitNet exact, vvp)" python3 "$HDL/core/node_reference_test.py" --cu 8
     run "node memory (multi-channel interleave bit-exact, vvp)" python3 "$HDL/core/node_mem_reference_test.py"
+    run "OpenTile ternary matvec profile (16x8, streamed weights, iverilog+vvp)" bash -c "
+        $IVERILOG -g2005 -I $HDL/core -o /tmp/pnm_tb_tile \
+            -P tb_ternary_matvec_tile.N=16 -P tb_ternary_matvec_tile.EFF=8 \
+            $ROOT/implementations/profiles/tb_ternary_matvec_tile.v \
+            $ROOT/implementations/profiles/ternary_matvec_tile.v \
+            $HDL/core/node.v $HDL/core/node_mem.v $HDL/core/arith_unit.v $HDL/clk_gate.v &&
+        $VVP /tmp/pnm_tb_tile | tee /tmp/pnm_ternary_tile.log | grep -q 'TERNARY MATVEC TILE TEST PASSED'"
+    run "OpenTile config-image generator (unit tests)" bash -c "
+        cd $ROOT && python3 -m unittest discover -s implementations/profiles \
+            -p 'test_gen_tile_config.py' -v"
+    run "OpenTile generated config images (ternary + binpres, iverilog+vvp)" \
+        bash "$ROOT/tile_program_demo.sh"
+    run "LUT-level fabric config generator (unit tests)" bash -c "
+        cd $ROOT && python3 -m unittest discover -s fabric \
+            -p 'test_gen_fabric_config.py' -v"
+    run "LUT-level fabric mapped 2-bit adder (iverilog+vvp)" \
+        bash "$ROOT/fpga_fabric_demo.sh"
+    run "LUT-level fabric serial bitstream + 4x4 adder (iverilog+vvp)" \
+        bash "$ROOT/fpga_fabric_serial_demo.sh"
+    run "LUT-level fabric pipelined images, latency 2/4 (iverilog+vvp)" \
+        bash "$ROOT/fpga_fabric_pipe_demo.sh"
+    run "LUT-level fabric routing-pipelined images, latency 2/4 (iverilog+vvp)" \
+        bash "$ROOT/fpga_fabric_pipe_route_demo.sh"
+    run "LUT-level fabric sparse/local routing, 2x2+4x4 (iverilog+vvp)" \
+        bash "$ROOT/fpga_fabric_sparse_demo.sh"
+    run "LUT-level fabric 8-bit adder scale, 8x4+8x8 (iverilog+vvp)" \
+        bash "$ROOT/fpga_fabric_scale_demo.sh"
     run "assembly builder (node_bf16 board, vvp)" python3 "$ROOT/implementations/build_asm.py" "$ROOT/implementations/boards/node_bf16.json"
     run "assembly builder (node_int8 board, vvp)" python3 "$ROOT/implementations/build_asm.py" "$ROOT/implementations/boards/node_int8.json"
     run "assembly builder (node_ternary board, vvp)" python3 "$ROOT/implementations/build_asm.py" "$ROOT/implementations/boards/node_ternary.json"
