@@ -1,0 +1,8 @@
+# iCE40 HX8K target for the LUT-level 2x2 fabric demo.
+#
+# This is a resource/timing artifact, not a board design, so board-specific
+# pin assignment is intentionally left out; nextpnr is run with
+# --pcf-allow-unconstrained and places the top-level ports automatically.
+# The mapped adder is combinational, so the clock constraint is a placeholder
+# for the fabric's config/LUT registers in the runtime-configurable wrapper.
+set_frequency clk 50

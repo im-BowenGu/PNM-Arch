@@ -1,0 +1,1016 @@
+#!/usr/bin/env python3
+"""Unit tests for fabric/gen_fabric_config.py.
+
+Run from the repository root:
+  python3 -m unittest discover -s fabric -p 'test_gen_fabric_config.py' -v
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import gen_fabric_config as g  # noqa: E402
+
+SPEC_PATH = HERE / "specs" / "adder_2x2.json"
+SPEC4_PATH = HERE / "specs" / "adder4_4x4.json"
+SPEC_PIPE_PATH = HERE / "specs" / "adder_2x2_pipe.json"
+SPEC4_PIPE_PATH = HERE / "specs" / "adder4_4x4_pipe.json"
+SPEC_PIPE_ROUTE_PATH = HERE / "specs" / "adder_2x2_pipe_route.json"
+SPEC4_PIPE_ROUTE_PATH = HERE / "specs" / "adder4_4x4_pipe_route.json"
+SPEC_SPARSE_PATH = HERE / "specs" / "adder_2x2_sparse.json"
+SPEC4_SPARSE_PATH = HERE / "specs" / "adder4_4x4_sparse.json"
+SPEC8_8X4_PATH = HERE / "specs" / "adder8_8x4_sparse.json"
+SPEC8_8X8_PATH = HERE / "specs" / "adder8_8x8_sparse.json"
+
+
+def load_spec() -> dict:
+    return json.loads(SPEC_PATH.read_text())
+
+
+def load_spec4() -> dict:
+    return json.loads(SPEC4_PATH.read_text())
+
+
+def load_spec_pipe() -> dict:
+    return json.loads(SPEC_PIPE_PATH.read_text())
+
+
+def load_spec4_pipe() -> dict:
+    return json.loads(SPEC4_PIPE_PATH.read_text())
+
+
+def load_spec_pipe_route() -> dict:
+    return json.loads(SPEC_PIPE_ROUTE_PATH.read_text())
+
+
+def load_spec4_pipe_route() -> dict:
+    return json.loads(SPEC4_PIPE_ROUTE_PATH.read_text())
+
+
+def load_spec_sparse() -> dict:
+    return json.loads(SPEC_SPARSE_PATH.read_text())
+
+
+def load_spec4_sparse() -> dict:
+    return json.loads(SPEC4_SPARSE_PATH.read_text())
+
+
+def load_spec8_8x4() -> dict:
+    return json.loads(SPEC8_8X4_PATH.read_text())
+
+
+def load_spec8_8x8() -> dict:
+    return json.loads(SPEC8_8X8_PATH.read_text())
+
+
+def combinational_eval(plan: dict, ext_values: dict[str, int]) -> dict[str, int]:
+    """Evaluate a packed acyclic combinational fabric image in Python.
+
+    Register-select fields are required to be 0 for this helper; the generated
+    adder image is fully combinational.  The pool is recomputed until it
+    settles, which is the same fixed point the Verilog continuous assignments
+    reach for an acyclic graph.
+    """
+    layout = plan["layout"]
+    decoded = g.decode_config(plan, plan["config"])
+    ntiles = layout["ntiles"]
+    pool_slots = layout["pool_slots"]
+
+    ext = [ext_values[name] for name in plan["inputs"]]
+    tile_vals = [0] * ntiles
+
+    def pool_vector() -> list[int]:
+        vals = list(ext) + list(tile_vals) + [0, 1]
+        vals.extend([0] * (pool_slots - len(vals)))
+        return vals
+
+    def tile_pool(t: int) -> list[int]:
+        if not plan["sparse"]:
+            return pool_vector()
+        local = list(ext)
+        for w in range(plan["window"]):
+            src = t - 1 - w
+            local.append(tile_vals[src] if src >= 0 else 0)
+        local.extend([0, 1])
+        local.extend([0] * (layout["in_slots"] - len(local)))
+        return local
+
+    for _ in range(ntiles + 2):
+        for t in range(ntiles):
+            field = decoded["tiles"][t]
+            if field["ff"]:
+                raise AssertionError("combinational_eval does not model registered tiles")
+            pool = tile_pool(t)
+            index = 0
+            for k, sel in enumerate(field["selects"]):
+                index |= (pool[sel] & 1) << k
+            tile_vals[t] = (field["lut"] >> index) & 1
+
+    pool = pool_vector()
+    return {
+        name: pool[sel]
+        for name, sel in zip(plan["outputs"], decoded["output_selects"])
+    }
+
+
+def eval_sparse_ordered(plan: dict, ext_values: dict[str, int]) -> list[int]:
+    """Evaluate a sparse image in tile order (single pass, no fixed point).
+
+    Sparse/local routing only exposes lower-index tiles, so a tile-order pass is
+    exact.  Used for the larger 8-bit adder specs; the 16 used tiles sit along
+    the carry chain and every spare tile is constant.
+    """
+    layout = plan["layout"]
+    decoded = g.decode_config(plan, plan["config"])
+    ext = [ext_values[name] for name in plan["inputs"]]
+    tile_vals: list[int] = []
+    for t in range(layout["ntiles"]):
+        local = list(ext)
+        for w in range(plan["window"]):
+            src = t - 1 - w
+            local.append(tile_vals[src] if src >= 0 else 0)
+        local.extend([0, 1])
+        field = decoded["tiles"][t]
+        index = 0
+        for k, sel in enumerate(field["selects"]):
+            index |= (local[sel] & 1) << k
+        tile_vals.append((field["lut"] >> index) & 1)
+    pool = ext + tile_vals + [0, 1]
+    return [pool[sel] for sel in decoded["output_selects"]]
+
+
+def adder8_inputs(value: int) -> tuple[dict[str, int], int]:
+    """Build the spec input map and integer total for a 17-bit vector.
+
+    The spec input order is a0,b0,a1,b1,...,a7,b7,cin: bit 2i is a_i, bit 2i+1
+    is b_i, and bit 16 is cin.  Returns (ext_values, a + b + cin).
+    """
+    ext: dict[str, int] = {}
+    a = b = 0
+    for i in range(8):
+        a |= ((value >> (2 * i)) & 1) << i
+        b |= ((value >> (2 * i + 1)) & 1) << i
+        ext[f"a{i}"] = (a >> i) & 1
+        ext[f"b{i}"] = (b >> i) & 1
+    cin = (value >> 16) & 1
+    ext["cin"] = cin
+    return ext, a + b + cin
+
+
+class LayoutTests(unittest.TestCase):
+    def test_default_2x2_layout(self):
+        layout = g.fabric_layout(5, 2, 2, 3)
+        self.assertEqual(layout["ntiles"], 4)
+        self.assertEqual(layout["pool_n"], 5 + 4 + 2)
+        self.assertEqual(layout["sel_w"], 4)  # 11 sources -> 4 bits, 5 reserved slots
+        self.assertEqual(layout["pool_slots"], 16)
+        self.assertEqual(layout["tile_cfg_w"], 17 + 4 * 4)
+        self.assertEqual(layout["config_w"], 4 * 33 + 3 * 4)
+        self.assertEqual(layout["config_w"], 144)
+        self.assertEqual(layout["hex_digits"], 36)
+
+    def test_clog2(self):
+        self.assertEqual(g.clog2(1), 0)
+        self.assertEqual(g.clog2(2), 1)
+        self.assertEqual(g.clog2(3), 2)
+        self.assertEqual(g.clog2(8), 3)
+        self.assertEqual(g.clog2(9), 4)
+
+    def test_pool_order(self):
+        inputs = ["a0", "b0", "a1", "b1", "cin"]
+        tiles = ["t0", "t1", "t2", "t3"]
+        pool = g.pool_names(inputs, tiles)
+        self.assertEqual(pool[0], "a0")
+        self.assertEqual(pool[4], "cin")
+        self.assertEqual(pool[5], "t0")
+        self.assertEqual(pool[8], "t3")
+        self.assertEqual(pool[9], "zero")
+        self.assertEqual(pool[10], "one")
+
+
+class ParseLutTests(unittest.TestCase):
+    def test_forms_agree(self):
+        # bit k = 1 for odd k
+        bits = [k & 1 for k in range(16)]
+        self.assertEqual(g.parse_lut(bits), 0xAAAA)
+        self.assertEqual(g.parse_lut("0xaaaa"), 0xAAAA)
+        self.assertEqual(g.parse_lut(0xAAAA), 0xAAAA)
+
+    def test_rejects_bad_values(self):
+        for bad in (-1, 0x10000, "zz", "0x10000", [0] * 15, [0] * 17, [2] + [0] * 15):
+            with self.subTest(bad=bad):
+                with self.assertRaises(g.ConfigError):
+                    g.parse_lut(bad)
+
+
+class AdderMappingTests(unittest.TestCase):
+    def setUp(self):
+        self.spec = load_spec()
+        self.plan = g.build_config(self.spec)
+        self.layout = self.plan["layout"]
+
+    def test_checked_in_config_fields(self):
+        decoded = g.decode_config(self.plan, self.plan["config"])
+        self.assertEqual(
+            [t["lut"] for t in decoded["tiles"]],
+            [0x9696, 0xE8E8, 0x9696, 0xE8E8],
+        )
+        self.assertEqual([t["ff"] for t in decoded["tiles"]], [0, 0, 0, 0])
+        self.assertEqual(
+            [t["selects"] for t in decoded["tiles"]],
+            [
+                [0, 1, 4, 9],  # a0, b0, cin, zero
+                [0, 1, 4, 9],
+                [2, 3, 6, 9],  # a1, b1, t1_c1, zero
+                [2, 3, 6, 9],
+            ],
+        )
+        self.assertEqual(decoded["output_selects"], [5, 7, 8])  # t0_s0, t2_s1, t3_cout
+        self.assertEqual(self.layout["config_w"], 144)
+        self.assertEqual(self.plan["config"].bit_length() <= 144, True)
+
+    def test_lut_truth_tables_match_adder_functions(self):
+        # Index k = {i3,i2,i1,i0}; the fourth input is zero in this mapping.
+        xor3 = g.parse_lut([0, 1, 1, 0, 1, 0, 0, 1] * 2)
+        majority3 = g.parse_lut([0, 0, 0, 1, 0, 1, 1, 1] * 2)
+        self.assertEqual(xor3, 0x9696)
+        self.assertEqual(majority3, 0xE8E8)
+        self.assertEqual(self.plan["tiles"][0]["lut"], xor3)
+        self.assertEqual(self.plan["tiles"][1]["lut"], majority3)
+
+    def test_exhaustive_adder_equivalence(self):
+        for value in range(32):
+            a0 = (value >> 0) & 1
+            b0 = (value >> 1) & 1
+            a1 = (value >> 2) & 1
+            b1 = (value >> 3) & 1
+            cin = (value >> 4) & 1
+            outs = combinational_eval(
+                self.plan,
+                {"a0": a0, "b0": b0, "a1": a1, "b1": b1, "cin": cin},
+            )
+            total = a0 + b0 + cin + 2 * a1 + 2 * b1
+            self.assertEqual(outs["s0"], total & 1, msg=f"value={value}")
+            self.assertEqual(outs["s1"], (total >> 1) & 1, msg=f"value={value}")
+            self.assertEqual(outs["cout"], (total >> 2) & 1, msg=f"value={value}")
+
+    def test_config_hex_is_bit_identical(self):
+        expected = "875963274744b1925a5a5041d1d128209696"
+        self.assertEqual(f"{self.plan['config']:036x}", expected)
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = g.write_outputs(self.plan, Path(tmp), str(SPEC_PATH))
+            self.assertEqual(paths["hex"].read_text().strip(), expected)
+
+    def test_config_hex_and_header(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = g.write_outputs(self.plan, Path(tmp), str(SPEC_PATH))
+            hex_text = paths["hex"].read_text().strip()
+            self.assertEqual(len(hex_text), 36)
+            self.assertEqual(int(hex_text, 16), self.plan["config"])
+
+            header = paths["vh"].read_text()
+            self.assertIn("localparam integer FABRIC_CONFIG_W = 144;", header)
+            self.assertIn("localparam [FABRIC_CONFIG_W-1:0] FABRIC_CONFIG = 144'h", header)
+            self.assertIn("T1 t1_c1", header)
+            self.assertIn("cout", header)
+
+            map_text = paths["map"].read_text()
+            self.assertIn("shape:      2x2 = 4 LUT4+FF tiles", map_text)
+            self.assertIn("s0     = t0_s0", map_text)
+            self.assertIn("s1     = t2_s1", map_text)
+            self.assertIn("cout   = t3_cout", map_text)
+
+
+class BitstreamTests(unittest.TestCase):
+    def test_bitstream_is_lsb_first_and_matches_packed_config(self):
+        plan = g.build_config(load_spec())
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = g.write_outputs(plan, Path(tmp), str(SPEC_PATH))
+            lines = paths["bits"].read_text().splitlines()
+            self.assertEqual(len(lines), plan["layout"]["config_w"])
+            self.assertEqual(len(lines), 144)
+            self.assertTrue(set(lines).issubset({"0", "1"}))
+            # Line i is config bit i: reconstructing from MSB to LSB requires
+            # reversing the line order.
+            rebuilt = int("".join(reversed(lines)), 2)
+            self.assertEqual(rebuilt, plan["config"])
+            self.assertEqual(lines[0], "0")
+            self.assertEqual(lines[16], f"{(plan['config'] >> 16) & 1}")
+
+    def test_bitstream_4x4_length_and_order(self):
+        plan = g.build_config(load_spec4())
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = g.write_outputs(plan, Path(tmp), str(SPEC4_PATH))
+            lines = paths["bits"].read_text().splitlines()
+            self.assertEqual(plan["layout"]["config_w"], 617)
+            self.assertEqual(len(lines), 617)
+            self.assertEqual(int("".join(reversed(lines)), 2), plan["config"])
+            # Changing one high field bit must show up at the same line index.
+            bit = plan["layout"]["config_w"] - 1
+            self.assertEqual(lines[bit], "1")
+
+    def test_format_bitstream_length(self):
+        for spec in (load_spec(), load_spec4()):
+            with self.subTest(name=spec["name"]):
+                plan = g.build_config(spec)
+                text = g.format_bitstream(plan)
+                self.assertEqual(text.count("\n"), plan["layout"]["config_w"])
+                self.assertTrue(all(line in ("0", "1") for line in text.splitlines()))
+
+
+class Adder4MappingTests(unittest.TestCase):
+    def setUp(self):
+        self.plan = g.build_config(load_spec4())
+        self.layout = self.plan["layout"]
+
+    def test_4x4_layout(self):
+        layout = g.fabric_layout(9, 4, 4, 5)
+        self.assertEqual(layout["ntiles"], 16)
+        self.assertEqual(layout["pool_n"], 9 + 16 + 2)
+        self.assertEqual(layout["sel_w"], 5)
+        self.assertEqual(layout["pool_slots"], 32)
+        self.assertEqual(layout["tile_cfg_w"], 17 + 4 * 5)
+        self.assertEqual(layout["config_w"], 16 * 37 + 5 * 5)
+        self.assertEqual(layout["config_w"], 617)
+        self.assertEqual(layout["hex_digits"], 155)
+
+    def test_4x4_mapping_fields(self):
+        self.assertEqual(self.layout["config_w"], 617)
+        self.assertEqual(
+            self.plan["output_select_indices"],
+            [9, 11, 13, 15, 16],
+            "T0, T2, T4, T6, T7 follow the 9 external inputs in the pool",
+        )
+        decoded = g.decode_config(self.plan, self.plan["config"])
+        self.assertEqual(decoded["tiles"][0]["lut"], 0x9696)
+        self.assertEqual(decoded["tiles"][1]["lut"], 0xE8E8)
+        self.assertEqual(decoded["tiles"][2]["selects"], [2, 3, 10, 25])
+        self.assertEqual(decoded["tiles"][3]["selects"], [2, 3, 10, 25])
+        self.assertEqual(decoded["tiles"][7]["selects"], [6, 7, 14, 25])
+        self.assertEqual(decoded["output_selects"], [9, 11, 13, 15, 16])
+
+    def test_4x4_exhaustive_adder_equivalence(self):
+        for value in range(512):
+            # Input order is a0,b0,a1,b1,...,cin; rebuild a/b accordingly.
+            a = sum(((value >> (2 * i)) & 1) << i for i in range(4))
+            b = sum(((value >> (2 * i + 1)) & 1) << i for i in range(4))
+            cin = (value >> 8) & 1
+            outs = combinational_eval(
+                self.plan,
+                {
+                    "a0": (a >> 0) & 1,
+                    "b0": (b >> 0) & 1,
+                    "a1": (a >> 1) & 1,
+                    "b1": (b >> 1) & 1,
+                    "a2": (a >> 2) & 1,
+                    "b2": (b >> 2) & 1,
+                    "a3": (a >> 3) & 1,
+                    "b3": (b >> 3) & 1,
+                    "cin": cin,
+                },
+            )
+            total = a + b + cin
+            self.assertEqual(outs["s0"], total & 1, msg=f"value={value}")
+            self.assertEqual(outs["s1"], (total >> 1) & 1, msg=f"value={value}")
+            self.assertEqual(outs["s2"], (total >> 2) & 1, msg=f"value={value}")
+            self.assertEqual(outs["s3"], (total >> 3) & 1, msg=f"value={value}")
+            self.assertEqual(outs["cout"], (total >> 4) & 1, msg=f"value={value}")
+
+
+class PipelineTests(unittest.TestCase):
+    def test_register_tiles_false_is_bit_identical(self):
+        base = g.build_config(load_spec())
+        explicit = load_spec()
+        explicit["register_tiles"] = False
+        self.assertEqual(g.build_config(explicit)["config"], base["config"])
+        self.assertEqual(base["latency"], 0)
+        self.assertFalse(base["register_tiles"])
+        self.assertEqual(base["registered_tiles"], [])
+
+    def test_2x2_pipe_config_differs_only_in_ff_bits(self):
+        base = g.build_config(load_spec())
+        pipe = g.build_config(load_spec_pipe())
+        layout = base["layout"]
+        ff_mask = sum(
+            1 << (t * layout["tile_cfg_w"] + g.FF_BIT)
+            for t in range(layout["ntiles"])
+        )
+        self.assertEqual(pipe["config"], base["config"] | ff_mask)
+        self.assertEqual(f"{base['config']:036x}", "875963274744b1925a5a5041d1d128209696")
+        self.assertEqual(pipe["latency"], 2)
+        self.assertEqual(pipe["output_latency"], [1, 2, 2])
+        self.assertEqual(len(pipe["registered_tiles"]), 4)
+
+    def test_2x2_pipe_all_cfg16_set(self):
+        plan = g.build_config(load_spec_pipe())
+        decoded = g.decode_config(plan, plan["config"])
+        self.assertEqual([t["ff"] for t in decoded["tiles"]], [1, 1, 1, 1])
+
+    def test_4x4_pipe_all_cfg16_set_and_latency(self):
+        plan = g.build_config(load_spec4_pipe())
+        decoded = g.decode_config(plan, plan["config"])
+        self.assertEqual(len(decoded["tiles"]), 16)
+        self.assertTrue(all(t["ff"] == 1 for t in decoded["tiles"]))
+        self.assertEqual(plan["latency"], 4)
+        self.assertEqual(plan["output_latency"], [1, 2, 3, 4, 4])
+        self.assertEqual(plan["layout"]["config_w"], 617)
+
+    def test_4x4_pipe_header_latency_nibbles(self):
+        plan = g.build_config(load_spec4_pipe())
+        header = g.format_header(plan, "<test>")
+        self.assertIn("localparam integer FABRIC_IMG_LATENCY = 4;", header)
+        self.assertIn(
+            "localparam [FABRIC_N_OUT*4-1:0] FABRIC_OUTPUT_LATENCY = 20'h44321;",
+            header,
+        )
+
+    def test_4x4_pipe_differs_only_in_ff_bits(self):
+        base = g.build_config(load_spec4())
+        pipe = g.build_config(load_spec4_pipe())
+        layout = base["layout"]
+        ff_mask = sum(
+            1 << (t * layout["tile_cfg_w"] + g.FF_BIT)
+            for t in range(layout["ntiles"])
+        )
+        self.assertEqual(pipe["config"], base["config"] | ff_mask)
+        self.assertEqual(base["latency"], 0)
+
+    def test_pipe_bitstream_length_matches_non_pipe(self):
+        for base_spec, pipe_spec in (
+            (load_spec(), load_spec_pipe()),
+            (load_spec4(), load_spec4_pipe()),
+        ):
+            with self.subTest(name=pipe_spec["name"]):
+                base = g.build_config(base_spec)
+                pipe = g.build_config(pipe_spec)
+                self.assertEqual(
+                    g.format_bitstream(base).count("\n"),
+                    g.format_bitstream(pipe).count("\n"),
+                )
+
+    def test_pipe_header_and_map_report_latency(self):
+        plan = g.build_config(load_spec_pipe())
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = g.write_outputs(plan, Path(tmp), str(SPEC_PIPE_PATH))
+            header = paths["vh"].read_text()
+            self.assertIn("localparam integer FABRIC_IMG_LATENCY = 2;", header)
+            self.assertIn("localparam integer FABRIC_REGISTERED_TILES = 4;", header)
+            self.assertIn(
+                "localparam [FABRIC_N_OUT*4-1:0] FABRIC_OUTPUT_LATENCY = 12'h221;",
+                header,
+            )
+            self.assertIn("localparam integer FABRIC_OUT_LAT_0 = 1;", header)
+            self.assertIn("localparam integer FABRIC_OUT_LAT_1 = 2;", header)
+            self.assertIn("localparam integer FABRIC_OUT_LAT_2 = 2;", header)
+            map_text = paths["map"].read_text()
+            self.assertIn("all tiles registered (cfg[16]=1 for every tile)", map_text)
+            self.assertIn("latency:    2 clock edges", map_text)
+            self.assertIn("per-output: s0=1, s1=2, cout=2", map_text)
+
+    def test_register_tiles_list_registers_only_named_tiles(self):
+        spec = load_spec()
+        spec["register_tiles"] = ["t1_c1", "t2_s1"]
+        plan = g.build_config(spec)
+        decoded = g.decode_config(plan, plan["config"])
+        self.assertEqual([t["ff"] for t in decoded["tiles"]], [0, 1, 1, 0])
+        # s1 is produced by registered t2, which depends on registered t1, so
+        # its level is 2; s0 (level 0) and cout (level 1) are shallower.
+        self.assertEqual(plan["latency"], 2)
+        self.assertEqual(plan["registered_tiles"], ["t1_c1", "t2_s1"])
+
+    def test_register_tiles_rejects_unknown_name(self):
+        spec = load_spec()
+        spec["register_tiles"] = ["not_a_tile"]
+        with self.assertRaises(g.ConfigError):
+            g.build_config(spec)
+
+    def test_register_tiles_rejects_duplicate_names(self):
+        spec = load_spec()
+        spec["register_tiles"] = ["t0_s0", "t0_s0"]
+        with self.assertRaises(g.ConfigError):
+            g.build_config(spec)
+
+    def test_register_tiles_rejects_bad_type(self):
+        for bad in ("all", 1, {"t0_s0": True}, [1]):
+            with self.subTest(bad=bad):
+                spec = load_spec()
+                spec["register_tiles"] = bad
+                with self.assertRaises(g.ConfigError):
+                    g.build_config(spec)
+
+    def test_register_tiles_breaks_experimental_loop(self):
+        # In the experimental crossbar, registering both sides of a t0<->t1
+        # loop is legal; the generator then reports no fixed latency.
+        spec = {
+            "name": "feedback",
+            "rows": 2,
+            "cols": 2,
+            "register_tiles": True,
+            "inputs": ["a"],
+            "outputs": ["o"],
+            "tiles": [
+                {"name": "t0", "inputs": ["a", "t1", "zero", "zero"], "lut": "0x0001"},
+                {"name": "t1", "inputs": ["a", "t0", "zero", "zero"], "lut": "0x0001"},
+                {"name": "t2", "inputs": ["zero", "zero", "zero", "zero"], "lut": "0x0000"},
+                {"name": "t3", "inputs": ["zero", "zero", "zero", "zero"], "lut": "0x0000"},
+            ],
+            "output_select": ["t0"],
+        }
+        plan = g.build_config(spec, feedforward=False)
+        self.assertIsNone(plan["latency"])
+        header = g.format_header(plan, "<test>")
+        self.assertIn("localparam integer FABRIC_IMG_LATENCY = -1;", header)
+
+
+class RoutingPipelineTests(unittest.TestCase):
+    def test_route_spec_config_is_bit_identical(self):
+        for base_spec, route_spec in (
+            (load_spec(), load_spec_pipe_route()),
+            (load_spec4(), load_spec4_pipe_route()),
+        ):
+            with self.subTest(name=route_spec["name"]):
+                base = g.build_config(base_spec)
+                route = g.build_config(route_spec)
+                self.assertEqual(route["config"], base["config"])
+                self.assertEqual(
+                    g.format_bitstream(route), g.format_bitstream(base)
+                )
+                self.assertTrue(route["pipeline"])
+                self.assertFalse(base["pipeline"])
+
+    def test_2x2_route_latency(self):
+        plan = g.build_config(load_spec_pipe_route())
+        self.assertEqual(plan["pipe_latency"], 2)
+        self.assertEqual(plan["pipe_output_latency"], [1, 2, 2])
+        # The routing registers are elaboration, so cfg[16] stays 0 and the
+        # cfg[16]-pipeline latency remains 0 for this image.
+        self.assertEqual(plan["latency"], 0)
+        self.assertEqual(plan["registered_tiles"], [])
+
+    def test_4x4_route_latency(self):
+        plan = g.build_config(load_spec4_pipe_route())
+        self.assertEqual(plan["pipe_latency"], 4)
+        self.assertEqual(plan["pipe_output_latency"], [1, 2, 3, 4, 4])
+        self.assertEqual(plan["latency"], 0)
+
+    def test_pipeline_cli_flag_matches_spec_field(self):
+        from_spec = g.build_config(load_spec_pipe_route())
+        from_flag = g.build_config(load_spec(), pipeline=True)
+        fallback = load_spec_pipe_route()
+        fallback.pop("pipeline")
+        from_spec_file = g.build_config(fallback, pipeline=True)
+        self.assertEqual(from_spec["config"], from_flag["config"])
+        self.assertEqual(from_spec["pipe_latency"], 2)
+        self.assertEqual(from_flag["pipe_latency"], 2)
+        self.assertEqual(from_spec_file["pipe_latency"], 2)
+
+    def test_pipeline_is_additive_with_cfg16_tile_ff(self):
+        spec = load_spec()
+        spec["register_tiles"] = True
+        plan = g.build_config(spec, pipeline=True)
+        # T0/T1 = cfg16 FF + routing register = 2 edges; T2/T3 add both again.
+        self.assertEqual(plan["pipe_latency"], 4)
+        self.assertEqual(plan["pipe_output_latency"], [2, 4, 4])
+
+    def test_route_header_localparams(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = g.build_config(load_spec_pipe_route())
+            paths = g.write_outputs(plan, Path(tmp), str(SPEC_PIPE_ROUTE_PATH))
+            header = paths["vh"].read_text()
+            self.assertIn("localparam integer FABRIC_PIPELINE_ROUTING = 1;", header)
+            self.assertIn("localparam integer FABRIC_IMG_PIPE_LATENCY = 2;", header)
+            self.assertIn(
+                "localparam [FABRIC_N_OUT*4-1:0] FABRIC_PIPE_OUTPUT_LATENCY = 12'h221;",
+                header,
+            )
+            self.assertIn("localparam integer FABRIC_OUT_PIPE_LAT_0 = 1;", header)
+            self.assertIn("localparam integer FABRIC_OUT_PIPE_LAT_1 = 2;", header)
+            self.assertIn("localparam integer FABRIC_OUT_PIPE_LAT_2 = 2;", header)
+            self.assertIn("localparam integer FABRIC_IMG_LATENCY = 0;", header)
+            map_text = paths["map"].read_text()
+            self.assertIn("route pipe: registered (PIPELINE=1", map_text)
+            self.assertIn("pipe lat:   2 clock edges", map_text)
+            self.assertIn("per-output: s0=1, s1=2, cout=2", map_text)
+
+    def test_non_pipeline_header_reports_no_route_pipeline(self):
+        plan = g.build_config(load_spec())
+        header = g.format_header(plan, "<test>")
+        self.assertIn("localparam integer FABRIC_PIPELINE_ROUTING = 0;", header)
+        self.assertIn("localparam integer FABRIC_IMG_PIPE_LATENCY = -1;", header)
+        self.assertIn(
+            "localparam [FABRIC_N_OUT*4-1:0] FABRIC_PIPE_OUTPUT_LATENCY = 12'h000;",
+            header,
+        )
+
+    def test_rejects_bad_pipeline_field(self):
+        for bad in ("yes", 1, None):
+            with self.subTest(bad=bad):
+                spec = load_spec()
+                spec["pipeline"] = bad
+                with self.assertRaises(g.ConfigError):
+                    g.build_config(spec)
+
+
+class SparseRoutingTests(unittest.TestCase):
+    def test_sparse_2x2_layout(self):
+        layout = g.fabric_layout(5, 2, 2, 3, sparse=True, window=4)
+        self.assertEqual(layout["in_pool_n"], 5 + 4 + 2)
+        self.assertEqual(layout["in_sel_w"], 4)
+        self.assertEqual(layout["in_slots"], 16)
+        self.assertEqual(layout["tile_cfg_w"], 17 + 4 * 4)
+        self.assertEqual(layout["config_w"], 4 * 33 + 3 * 4)
+        self.assertEqual(layout["config_w"], 144)
+        self.assertEqual(layout["sel_w"], 4)
+        self.assertEqual(layout["pool_n"], 11)
+        self.assertTrue(layout["sparse"])
+
+    def test_sparse_4x4_layout(self):
+        layout = g.fabric_layout(9, 4, 4, 5, sparse=True, window=4)
+        self.assertEqual(layout["in_pool_n"], 9 + 4 + 2)
+        self.assertEqual(layout["in_sel_w"], 4)
+        self.assertEqual(layout["tile_cfg_w"], 17 + 4 * 4)
+        self.assertEqual(layout["config_w"], 16 * 33 + 5 * 5)
+        self.assertEqual(layout["config_w"], 553)
+        self.assertEqual(layout["sel_w"], 5)
+
+    def test_sparse_local_pool_order(self):
+        inputs = ["a0", "b0", "a1", "b1", "cin"]
+        tiles = ["t0_s0", "t1_c1", "t2_s1", "t3_cout"]
+        local, index = g.sparse_local_pool(3, inputs, tiles, 4)
+        self.assertEqual(local[:5], inputs)
+        self.assertEqual(local[5], "t2_s1")  # t-1
+        self.assertEqual(local[6], "t1_c1")  # t-2
+        self.assertEqual(local[7], "t0_s0")  # t-3
+        self.assertIsNone(local[8])          # t-4 is before tile 0
+        self.assertEqual(local[9], "zero")
+        self.assertEqual(local[10], "one")
+        self.assertEqual(index["t1_c1"], 6)
+        self.assertNotIn(None, index)
+        # Tile 0 has no previous tiles, so only ext/constants are selectable.
+        _, index0 = g.sparse_local_pool(0, inputs, tiles, 4)
+        self.assertEqual(set(index0), set(inputs) | {"zero", "one"})
+
+    def test_sparse_2x2_maps_original_spec(self):
+        plan = g.build_config(load_spec(), sparse=True)
+        self.assertTrue(plan["sparse"])
+        self.assertEqual(plan["routing"], "sparse")
+        self.assertEqual(plan["window"], 4)
+        decoded = g.decode_config(plan, plan["config"])
+        self.assertEqual(
+            [t["selects"] for t in decoded["tiles"]],
+            [
+                [0, 1, 4, 9],  # t0: a0,b0,cin,zero
+                [0, 1, 4, 9],  # t1
+                [2, 3, 5, 9],  # t2: a1,b1,t1_c1 (previous tile), zero
+                [2, 3, 6, 9],  # t3: a1,b1,t1_c1 (two tiles back), zero
+            ],
+        )
+        self.assertEqual(decoded["output_selects"], [5, 7, 8])
+
+    def test_sparse_4x4_maps_original_spec(self):
+        plan = g.build_config(load_spec4(), sparse=True)
+        self.assertEqual(plan["layout"]["config_w"], 553)
+        decoded = g.decode_config(plan, plan["config"])
+        self.assertEqual(decoded["tiles"][7]["selects"], [6, 7, 10, 13])
+        self.assertEqual(decoded["output_selects"], [9, 11, 13, 15, 16])
+
+    def test_sparse_2x2_exhaustive_adder_equivalence(self):
+        plan = g.build_config(load_spec_sparse())
+        for value in range(32):
+            a0 = (value >> 0) & 1
+            b0 = (value >> 1) & 1
+            a1 = (value >> 2) & 1
+            b1 = (value >> 3) & 1
+            cin = (value >> 4) & 1
+            outs = combinational_eval(
+                plan,
+                {"a0": a0, "b0": b0, "a1": a1, "b1": b1, "cin": cin},
+            )
+            total = a0 + b0 + cin + 2 * a1 + 2 * b1
+            self.assertEqual(outs["s0"], total & 1, msg=f"value={value}")
+            self.assertEqual(outs["s1"], (total >> 1) & 1, msg=f"value={value}")
+            self.assertEqual(outs["cout"], (total >> 2) & 1, msg=f"value={value}")
+
+    def test_sparse_4x4_exhaustive_adder_equivalence(self):
+        plan = g.build_config(load_spec4_sparse())
+        for value in range(512):
+            a = sum(((value >> (2 * i)) & 1) << i for i in range(4))
+            b = sum(((value >> (2 * i + 1)) & 1) << i for i in range(4))
+            cin = (value >> 8) & 1
+            outs = combinational_eval(
+                plan,
+                {
+                    "a0": (a >> 0) & 1,
+                    "b0": (b >> 0) & 1,
+                    "a1": (a >> 1) & 1,
+                    "b1": (b >> 1) & 1,
+                    "a2": (a >> 2) & 1,
+                    "b2": (b >> 2) & 1,
+                    "a3": (a >> 3) & 1,
+                    "b3": (b >> 3) & 1,
+                    "cin": cin,
+                },
+            )
+            total = a + b + cin
+            self.assertEqual(outs["s0"], total & 1, msg=f"value={value}")
+            self.assertEqual(outs["s1"], (total >> 1) & 1, msg=f"value={value}")
+            self.assertEqual(outs["s2"], (total >> 2) & 1, msg=f"value={value}")
+            self.assertEqual(outs["s3"], (total >> 3) & 1, msg=f"value={value}")
+            self.assertEqual(outs["cout"], (total >> 4) & 1, msg=f"value={value}")
+
+    def test_sparse_cli_flag_matches_spec_field(self):
+        from_flag = g.build_config(load_spec(), sparse=True)
+        from_spec = g.build_config(load_spec_sparse())
+        self.assertEqual(from_flag["config"], from_spec["config"])
+        self.assertEqual(from_flag["layout"]["config_w"], from_spec["layout"]["config_w"])
+
+    def test_sparse_rejects_dependency_outside_window(self):
+        # adder_2x2's t3_cout selects t1_c1, two tiles back.  Window 1 only
+        # exposes t-1, so the generator must reject the mapping.
+        with self.assertRaises(g.ConfigError):
+            g.build_config(load_spec(), sparse=True, window=1)
+
+    def test_sparse_rejects_no_feedforward(self):
+        with self.assertRaises(g.ConfigError):
+            g.build_config(load_spec(), feedforward=False, sparse=True)
+
+    def test_sparse_rejects_bad_routing_field(self):
+        spec = load_spec()
+        spec["routing"] = "switchbox"
+        with self.assertRaises(g.ConfigError):
+            g.build_config(spec)
+
+    def test_sparse_header_and_map(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = g.build_config(load_spec4_sparse())
+            paths = g.write_outputs(plan, Path(tmp), str(SPEC4_SPARSE_PATH))
+            header = paths["vh"].read_text()
+            self.assertIn("localparam integer FABRIC_ROUTING_SPARSE = 1;", header)
+            self.assertIn("localparam integer FABRIC_ROUTING_WINDOW = 4;", header)
+            self.assertIn("localparam integer FABRIC_IN_SEL_W = 4;", header)
+            self.assertIn("localparam integer FABRIC_CONFIG_W = 553;", header)
+            map_text = paths["map"].read_text()
+            self.assertIn("routing:    sparse/local window", map_text)
+            self.assertIn("local[9] (pool[10])", map_text)
+
+    def test_sparse_pipeline_latency(self):
+        plan = g.build_config(load_spec_sparse(), pipeline=True)
+        self.assertTrue(plan["pipeline"])
+        self.assertEqual(plan["pipe_latency"], 2)
+        self.assertEqual(plan["pipe_output_latency"], [1, 2, 2])
+
+    def test_sparse_image_differs_from_default(self):
+        for spec in (load_spec(), load_spec4()):
+            with self.subTest(name=spec["name"]):
+                default = g.build_config(spec)
+                sparse = g.build_config(spec, sparse=True)
+                self.assertNotEqual(default["config"], sparse["config"])
+
+
+class Adder8ScaleTests(unittest.TestCase):
+    """8-bit adder on the larger 8x4 (32-tile) and 8x8 (64-tile) fabrics."""
+
+    def test_8x4_layout(self):
+        layout = g.fabric_layout(17, 8, 4, 9, sparse=True, window=4)
+        self.assertEqual(layout["ntiles"], 32)
+        self.assertEqual(layout["pool_n"], 17 + 32 + 2)
+        self.assertEqual(layout["sel_w"], 6)      # 51 sources
+        self.assertEqual(layout["in_pool_n"], 17 + 4 + 2)
+        self.assertEqual(layout["in_sel_w"], 5)   # 23 local sources
+        self.assertEqual(layout["tile_cfg_w"], 17 + 4 * 5)
+        self.assertEqual(layout["config_w"], 32 * 37 + 9 * 6)
+        self.assertEqual(layout["config_w"], 1238)
+        self.assertEqual(layout["hex_digits"], 310)
+
+    def test_8x8_layout(self):
+        layout = g.fabric_layout(17, 8, 8, 9, sparse=True, window=4)
+        self.assertEqual(layout["ntiles"], 64)
+        self.assertEqual(layout["pool_n"], 17 + 64 + 2)
+        self.assertEqual(layout["sel_w"], 7)      # 83 sources
+        self.assertEqual(layout["in_sel_w"], 5)
+        self.assertEqual(layout["tile_cfg_w"], 37)
+        self.assertEqual(layout["config_w"], 64 * 37 + 9 * 7)
+        self.assertEqual(layout["config_w"], 2431)
+        self.assertEqual(layout["hex_digits"], 608)
+
+    def test_8x4_uses_16_carry_chain_tiles(self):
+        plan = g.build_config(load_spec8_8x4())
+        decoded = g.decode_config(plan, plan["config"])
+        luts = [t["lut"] for t in decoded["tiles"]]
+        self.assertEqual(luts[:2], [0x9696, 0xE8E8])
+        self.assertEqual(luts[14:16], [0x9696, 0xE8E8])
+        self.assertTrue(all(lut == 0x0000 for lut in luts[16:]))
+        # Sum tile t=2i sees the carry at t-1; carry tile t=2i+1 at t-2.
+        self.assertEqual(decoded["tiles"][2]["selects"], [2, 3, 17, 21])
+        self.assertEqual(decoded["tiles"][3]["selects"], [2, 3, 18, 21])
+        self.assertEqual(decoded["tiles"][15]["selects"], [14, 15, 18, 21])
+        # Pool: 17 external inputs, then t at 17+t.  s0..s7 = t0,t2,..,t14;
+        # cout = t15.
+        self.assertEqual(
+            decoded["output_selects"], [17, 19, 21, 23, 25, 27, 29, 31, 32]
+        )
+
+    def test_8x8_keeps_the_same_16_used_tiles(self):
+        plan = g.build_config(load_spec8_8x8())
+        decoded = g.decode_config(plan, plan["config"])
+        luts = [t["lut"] for t in decoded["tiles"]]
+        self.assertTrue(all(lut == 0x0000 for lut in luts[16:]))
+        self.assertEqual(
+            decoded["output_selects"], [17, 19, 21, 23, 25, 27, 29, 31, 32]
+        )
+
+    def test_8x4_and_8x8_are_combinational(self):
+        for spec in (load_spec8_8x4(), load_spec8_8x8()):
+            with self.subTest(name=spec["name"]):
+                plan = g.build_config(spec)
+                self.assertTrue(plan["sparse"])
+                self.assertEqual(plan["latency"], 0)
+                self.assertEqual(plan["output_latency"], [0] * 9)
+                self.assertIsNone(plan["pipe_latency"])
+                self.assertEqual(plan["registered_tiles"], [])
+
+    def test_8x4_config_hex_is_bit_identical(self):
+        expected = "207dd6d95d54d1ad6b5000056b5a80002b5ad400015ad6a0000ad6b5000056b5a80002b5ad400015ad6a0000ad6b5000056b5a80002b5ad400015ad6a0000ad6b5000056b5a80002b5ad400015ad6a0000ac9ee7474562f725a5ab26b1d1d158b589696ac96a7474562b525a5ab24a1d1d158a509696ac8e674745627325a5ab2291d1d1589489696ac86274745623125a5ab0081d1d1580409696"
+        plan = g.build_config(load_spec8_8x4())
+        self.assertEqual(f"{plan['config']:0310x}", expected)
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = g.write_outputs(plan, Path(tmp), str(SPEC8_8X4_PATH))
+            self.assertEqual(paths["hex"].read_text().strip(), expected)
+            self.assertEqual(len(paths["bits"].read_text().splitlines()), 1238)
+
+    def test_8x8_config_hex_is_bit_identical(self):
+        expected = "203e74d992e54991ad6b5000056b5a80002b5ad400015ad6a0000ad6b5000056b5a80002b5ad400015ad6a0000ad6b5000056b5a80002b5ad400015ad6a0000ad6b5000056b5a80002b5ad400015ad6a0000ad6b5000056b5a80002b5ad400015ad6a0000ad6b5000056b5a80002b5ad400015ad6a0000ad6b5000056b5a80002b5ad400015ad6a0000ad6b5000056b5a80002b5ad400015ad6a0000ad6b5000056b5a80002b5ad400015ad6a0000ad6b5000056b5a80002b5ad400015ad6a0000ad6b5000056b5a80002b5ad400015ad6a0000ad6b5000056b5a80002b5ad400015ad6a0000ac9ee7474562f725a5ab26b1d1d158b589696ac96a7474562b525a5ab24a1d1d158a509696ac8e674745627325a5ab2291d1d1589489696ac86274745623125a5ab0081d1d1580409696"
+        plan = g.build_config(load_spec8_8x8())
+        self.assertEqual(f"{plan['config']:0608x}", expected)
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = g.write_outputs(plan, Path(tmp), str(SPEC8_8X8_PATH))
+            self.assertEqual(paths["hex"].read_text().strip(), expected)
+            self.assertEqual(len(paths["bits"].read_text().splitlines()), 2431)
+
+    def test_8x4_exhaustive_adder_equivalence(self):
+        plan = g.build_config(load_spec8_8x4())
+        for value in range(1 << 17):
+            ext, total = adder8_inputs(value)
+            outs = eval_sparse_ordered(plan, ext)
+            for i in range(8):
+                self.assertEqual(outs[i], (total >> i) & 1, msg=f"value={value} s{i}")
+            self.assertEqual(outs[8], (total >> 8) & 1, msg=f"value={value} cout")
+
+    def test_8x8_structured_adder_equivalence(self):
+        # The 8x8 image is the same netlist on a larger fabric; check a
+        # structured subset that covers zero/all-ones, alternating patterns,
+        # carry-chain boundaries, and a strided sweep of the 17-bit space.
+        plan = g.build_config(load_spec8_8x8())
+        values = set(range(0, 1 << 17, 31))
+        for a in (0x00, 0x01, 0x55, 0x7F, 0x80, 0xAA, 0xFE, 0xFF):
+            for b in (0x00, 0x01, 0x55, 0x7F, 0x80, 0xAA, 0xFE, 0xFF):
+                for cin in (0, 1):
+                    value = 0
+                    for i in range(8):
+                        value |= ((a >> i) & 1) << (2 * i)
+                        value |= ((b >> i) & 1) << (2 * i + 1)
+                    value |= cin << 16
+                    values.add(value)
+        for value in sorted(values):
+            ext, total = adder8_inputs(value)
+            outs = eval_sparse_ordered(plan, ext)
+            for i in range(8):
+                self.assertEqual(outs[i], (total >> i) & 1, msg=f"value={value} s{i}")
+            self.assertEqual(outs[8], (total >> 8) & 1, msg=f"value={value} cout")
+
+    def test_8x4_window_one_rejects_two_back_carry(self):
+        # The carry tile sees the previous carry at t-2, so a one-tile window
+        # cannot route the chain.
+        spec = load_spec8_8x4()
+        spec["window"] = 1
+        with self.assertRaises(g.ConfigError):
+            g.build_config(spec)
+
+    def test_8x4_header_reports_scale_shape(self):
+        plan = g.build_config(load_spec8_8x4())
+        header = g.format_header(plan, "<test>")
+        self.assertIn("localparam integer FABRIC_NTILES = 32;", header)
+        self.assertIn("localparam integer FABRIC_N_IN = 17;", header)
+        self.assertIn("localparam integer FABRIC_N_OUT = 9;", header)
+        self.assertIn("localparam integer FABRIC_CONFIG_W = 1238;", header)
+        self.assertIn("localparam integer FABRIC_ROUTING_SPARSE = 1;", header)
+        self.assertIn("localparam integer FABRIC_IMG_LATENCY = 0;", header)
+
+
+class ValidationTests(unittest.TestCase):
+    def base_spec(self) -> dict:
+        """A deliberate t0 <-> t1 combinational cycle."""
+        return {
+            "name": "cycle",
+            "rows": 2,
+            "cols": 2,
+            "inputs": ["a", "b"],
+            "outputs": ["o"],
+            "tiles": [
+                {"name": "t0", "inputs": ["a", "b", "t1", "zero"], "lut": "0x0001", "ff": 0},
+                {"name": "t1", "inputs": ["a", "b", "t0", "zero"], "lut": "0x0001", "ff": 0},
+                {"name": "t2", "inputs": ["a", "b", "zero", "zero"], "lut": "0x0001", "ff": 0},
+                {"name": "t3", "inputs": ["a", "b", "zero", "zero"], "lut": "0x0001", "ff": 0},
+            ],
+            "output_select": ["t0"],
+        }
+
+    def forward_spec(self) -> dict:
+        """A lower-index-only (feed-forward clean) spec."""
+        return {
+            "name": "forward",
+            "rows": 2,
+            "cols": 2,
+            "inputs": ["a", "b"],
+            "outputs": ["o"],
+            "tiles": [
+                {"name": "t0", "inputs": ["a", "b", "zero", "zero"], "lut": "0x0001", "ff": 0},
+                {"name": "t1", "inputs": ["a", "b", "t0", "zero"], "lut": "0x0001", "ff": 0},
+                {"name": "t2", "inputs": ["a", "b", "t1", "zero"], "lut": "0x0001", "ff": 0},
+                {"name": "t3", "inputs": ["a", "b", "t2", "zero"], "lut": "0x0001", "ff": 0},
+            ],
+            "output_select": ["t3"],
+        }
+
+    def test_feedforward_accepts_lower_index_tiles(self):
+        plan = g.build_config(self.forward_spec())
+        self.assertTrue(plan["feedforward"])
+        self.assertEqual(
+            [t["selects"] for t in g.decode_config(plan, plan["config"])["tiles"]],
+            [[0, 1, 6, 6], [0, 1, 2, 6], [0, 1, 3, 6], [0, 1, 4, 6]],
+        )
+
+    def test_feedforward_default_rejects_higher_index_tile(self):
+        with self.assertRaises(g.ConfigError):
+            g.build_config(self.base_spec())
+
+    def test_feedforward_rejects_self_reference(self):
+        spec = self.forward_spec()
+        spec["tiles"][0]["inputs"][2] = "t0"
+        with self.assertRaises(g.ConfigError):
+            g.build_config(spec)
+
+    def test_feedforward_rejects_registered_higher_index_tile(self):
+        spec = self.base_spec()
+        spec["tiles"][1]["ff"] = 1  # registering t1 would break a loop, not the contract
+        with self.assertRaises(g.ConfigError):
+            g.build_config(spec)
+
+    def test_experimental_mode_rejects_combinational_cycle(self):
+        with self.assertRaises(g.ConfigError):
+            g.build_config(self.base_spec(), feedforward=False)
+
+    def test_experimental_mode_registered_tile_breaks_cycle(self):
+        spec = self.base_spec()
+        spec["tiles"][0]["ff"] = 1
+        plan = g.build_config(spec, feedforward=False)  # t0 -> t1 is registered at t0
+        self.assertEqual(plan["tiles"][0]["ff"], 1)
+        self.assertFalse(plan["feedforward"])
+
+    def test_rejects_unknown_source(self):
+        spec = self.forward_spec()
+        spec["tiles"][0]["inputs"][0] = "nope"
+        with self.assertRaises(g.ConfigError):
+            g.build_config(spec)
+
+    def test_rejects_wrong_tile_count(self):
+        spec = self.forward_spec()
+        spec["tiles"].pop()
+        with self.assertRaises(g.ConfigError):
+            g.build_config(spec)
+
+    def test_rejects_duplicate_tile_names(self):
+        spec = self.forward_spec()
+        spec["tiles"][1]["name"] = "t0"
+        with self.assertRaises(g.ConfigError):
+            g.build_config(spec)
+
+    def test_rejects_output_length_mismatch(self):
+        spec = self.forward_spec()
+        spec["output_select"] = ["t0", "t1"]
+        with self.assertRaises(g.ConfigError):
+            g.build_config(spec)
+
+    def test_rejects_name_collision(self):
+        spec = self.forward_spec()
+        spec["tiles"][0]["name"] = "zero"
+        with self.assertRaises(g.ConfigError):
+            g.build_config(spec)
+
+    def test_output_select_can_use_constant(self):
+        spec = self.forward_spec()
+        spec["tiles"][0]["ff"] = 1
+        spec["output_select"] = ["one"]
+        plan = g.build_config(spec)
+        self.assertEqual(g.decode_config(plan, plan["config"])["output_selects"], [7])
+
+
+if __name__ == "__main__":
+    unittest.main()

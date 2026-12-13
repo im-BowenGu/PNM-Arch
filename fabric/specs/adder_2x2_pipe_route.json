@@ -1,0 +1,32 @@
+{
+  "name": "adder_2x2_pipe_route",
+  "description": "2-bit ripple-carry adder on 2x2, routing-pipelined (PIPELINE=1; one register per tile output, latency 2).",
+  "rows": 2,
+  "cols": 2,
+  "pipeline": true,
+  "inputs": ["a0", "b0", "a1", "b1", "cin"],
+  "outputs": ["s0", "s1", "cout"],
+  "tiles": [
+    {
+      "name": "t0_s0",
+      "inputs": ["a0", "b0", "cin", "zero"],
+      "lut": "0x9696"
+    },
+    {
+      "name": "t1_c1",
+      "inputs": ["a0", "b0", "cin", "zero"],
+      "lut": "0xE8E8"
+    },
+    {
+      "name": "t2_s1",
+      "inputs": ["a1", "b1", "t1_c1", "zero"],
+      "lut": "0x9696"
+    },
+    {
+      "name": "t3_cout",
+      "inputs": ["a1", "b1", "t1_c1", "zero"],
+      "lut": "0xE8E8"
+    }
+  ],
+  "output_select": ["t0_s0", "t2_s1", "t3_cout"]
+}
