@@ -338,10 +338,12 @@ toolchain.
 **Status (P5 evidence tooling in this checkout):**
 - `make verify` (alias `make report`) runs
   `scripts/verifabric_report.py --fast`: the structural self-check, both
-  generator unit-test suites (12 + 89 cases), `cd sim && go run ./cmd/pnmt
-  hdl-profiles` (8/8), and the fast fabric/tile demos. It writes
-  `reports/report.json` and `reports/report.md` and exits non-zero when a
-  required check fails.
+  generator unit-test suites (12 + 89 cases), `bash tile_profiles_demo.sh`
+  (the same eight OpenTile profile configurations as
+  `cd sim && go run ./cmd/pnmt hdl-profiles`), and the fast fabric/tile demos.
+  The profile demo is a standalone shell flow so the matrix does not need the
+  sim Go module to build. It writes `reports/report.json` and
+  `reports/report.md` and exits non-zero when a required check fails.
 - `make verify-full` (alias `make report-full`) adds the Yosys mapping scripts
   (`fabric/synth_fabric.sh`, `tile_cfg_report.sh`, `tile_array_report.sh`) and
   the nextpnr/icepack place-and-route scripts (`fabric/pnr_fabric.sh`,

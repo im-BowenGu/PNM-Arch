@@ -194,18 +194,19 @@ def parse_unittest(text: str) -> dict:
     return {"unit-test": {"tests_run": int(ran.group(1)), "result": result}}
 
 
-def parse_pnmt_profiles(text: str) -> dict:
-    match = re.search(r"All (\d+) tests passed \((\d+) total, (\d+) skipped\)", text)
-    if not match:
-        failed = re.search(r"(\d+) tests? failed", text)
+def parse_tile_profiles(text: str) -> dict:
+    summary = re.search(r"PASS: opentile profiles \((\d+)/(\d+)\)", text)
+    names = re.findall(r"^PROFILE PASS (\S+)$", text, re.MULTILINE)
+    if not summary:
+        failed = re.findall(r"^PROFILE FAIL (\S+)", text, re.MULTILINE)
         if failed:
-            return {"simulation": {"tests_failed": int(failed.group(1))}}
+            return {"simulation": {"profiles_failed": failed}}
         return {}
     return {
         "simulation": {
-            "tests_passed": int(match.group(1)),
-            "tests_total": int(match.group(2)),
-            "tests_skipped": int(match.group(3)),
+            "profiles_passed": int(summary.group(1)),
+            "profiles_total": int(summary.group(2)),
+            "profiles": names,
         }
     }
 
@@ -473,10 +474,10 @@ def fast_checks() -> list:
         ),
         check(
             "opentile-profiles", "simulation", "simulation",
-            ["go", "run", "./cmd/pnmt", "hdl-profiles"],
-            parser=parse_pnmt_profiles,
-            cwd=ROOT / "sim",
-            description="OpenTile profile simulations through the Go test registry.",
+            ["bash", "tile_profiles_demo.sh"],
+            parser=parse_tile_profiles,
+            cwd=ROOT,
+            description="OpenTile profile simulations (eight configurations).",
         ),
         check(
             "tile-program-demo", "simulation", "simulation",

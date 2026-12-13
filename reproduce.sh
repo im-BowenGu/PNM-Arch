@@ -161,6 +161,7 @@ if [ "$SELF_CHECK" = 1 ]; then
         "$ROOT/tile_cfg_report.sh" \
         "$ROOT/tile_array_report.sh" \
         "$ROOT/tile_program_demo.sh" \
+        "$ROOT/tile_profiles_demo.sh" \
         "$ROOT/implementations/boards/node_bf16.json" \
         "$ROOT/implementations/boards/node_int8.json" \
         "$ROOT/implementations/boards/node_ternary.json" \
@@ -281,6 +282,8 @@ if command -v "$IVERILOG" >/dev/null 2>&1; then
             $ROOT/implementations/profiles/ternary_matvec_tile.v \
             $HDL/core/node.v $HDL/core/node_mem.v $HDL/core/arith_unit.v $HDL/clk_gate.v &&
         $VVP /tmp/pnm_tb_tile | tee /tmp/pnm_ternary_tile.log | grep -q 'TERNARY MATVEC TILE TEST PASSED'"
+    run "OpenTile integration profiles (8 configurations, iverilog+vvp)" \
+        bash "$ROOT/tile_profiles_demo.sh"
     run "OpenTile config-image generator (unit tests)" bash -c "
         cd $ROOT && python3 -m unittest discover -s implementations/profiles \
             -p 'test_gen_tile_config.py' -v"
