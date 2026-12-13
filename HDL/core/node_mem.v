@@ -23,6 +23,10 @@
 //
 // Contract: req_addr is CHANNELS-aligned and req_words is a multiple of
 // CHANNELS (the testbench and the node wrapper honour this).
+//
+// This file is the behavioural simulation model.  For FPGA synthesis use
+// node_mem_bram.v, which has the same ports and cycle timing but an explicit
+// synchronous-read bank per channel so block RAM is inferred.
 // =============================================================================
 
 module node_mem #(
