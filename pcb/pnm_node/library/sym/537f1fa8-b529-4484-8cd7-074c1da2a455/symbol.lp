@@ -1,6 +1,6 @@
 (librepcb_symbol 537f1fa8-b529-4484-8cd7-074c1da2a455
- (name "LPCAMM2")
- (description "LPCAMM2/LPDDR6 CAMM2 socket, 644-pin, 256 GB/s bidirectional")
+ (name "CAMM2")
+ (description "CAMM2/LPDDR6 CAMM2 socket, 644-pin, 256 GB/s bidirectional")
  (keywords "lpcamm2,lpddr6,camm,memory")
  (author "PNM Project")
  (version "0.1")

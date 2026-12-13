@@ -83,6 +83,7 @@ func newNodeClient(cfg NodeConfig) (*nodeClient, error) {
 		"-g2005", "-s", "tb_node_server", "-o", c.serverBin,
 		filepath.Join(hdl, "tb_node_server.v"),
 		filepath.Join(hdl, "node.v"),
+		filepath.Join(filepath.Dir(hdl), "clk_gate.v"),
 		filepath.Join(hdl, "arith_unit.v"),
 		filepath.Join(hdl, "bf16_fma.v"),
 		filepath.Join(hdl, "fp16_fma.v"),
@@ -93,6 +94,7 @@ func newNodeClient(cfg NodeConfig) (*nodeClient, error) {
 		filepath.Join(hdl, "int4_mac.v"),
 		filepath.Join(hdl, "fp4_mac.v"),
 		"-I", hdl, // node.v `includes bf16_fp.vh
+		"-I", filepath.Dir(hdl), // clk_gate.v
 		"-P", fmt.Sprintf("tb_node_server.N=%d", cfg.N),
 		"-P", fmt.Sprintf("tb_node_server.EFF=%d", cfg.EFF),
 		"-P", fmt.Sprintf("tb_node_server.CU_TYPE=%d", cfg.CU),

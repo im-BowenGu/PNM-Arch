@@ -34,7 +34,7 @@ import (
 // biases: {(layer, x, y): bias_add constant} for each node's MAC stub.
 // kvcache: when true, instantiate kv_cache_bank between NoB and xy_turn per layer.
 // memChannels: per-node memory channels (node_mem.v CHANNELS, one 192-bit
-// LPCAMM2 module each); <= 0 omits the memory subsystem.  The reference node
+// CAMM2 module each); <= 0 omits the memory subsystem.  The reference node
 // pairs two 64 GB modules (memChannels == ReferenceModules), giving 384 bits
 // and ~512 GB/s node-local.
 // GenTopology emits the fabric for one slice of layers.  kvcache inserts a
@@ -402,7 +402,7 @@ func GenTopology(layerIDs []int, bx, by int, biases map[NodeID]int, kvcache bool
 				a("    );")
 				if memChannels > 0 {
 					w := memChannels * 16
-					a(fmt.Sprintf("    // -- node (%d,%d,%d) memory: %d x 64 GB 192-bit LPCAMM2 (node_mem.v) ----", l, x, y, memChannels))
+					a(fmt.Sprintf("    // -- node (%d,%d,%d) memory: %d x 64 GB 192-bit CAMM2 (node_mem.v) ----", l, x, y, memChannels))
 					a(fmt.Sprintf("    wire [%d:0] mem_%d_%d_%d_rd_data;", w-1, l, x, y))
 					a(fmt.Sprintf("    wire        mem_%d_%d_%d_rd_valid;", l, x, y))
 					a(fmt.Sprintf("    wire        mem_%d_%d_%d_rd_last;", l, x, y))

@@ -6,7 +6,7 @@ package pnm
 // Two coupled questions the paper's architecture raises:
 //
 //  1. Multi-channel memory.  Every compute node is paired with two 64 GB
-//     192-bit LPCAMM2/LPDDR6 modules (128 GB total, the reference packaging).
+//     192-bit CAMM2/LPDDR6 modules (128 GB total, the reference packaging).
 //     Each module is eight 24-bit LPDDR6 channels = sixteen 12-bit
 //     sub-channels, so a node is sixteen channels / thirty-two sub-channels at
 //     ~512 GB/s.  Word-interleaving the subsystem across C channels multiplies
@@ -31,17 +31,31 @@ import (
 )
 
 // EnergyParams bundles the power/energy model inputs.
+//
+// These are the same physical inputs as optimize.go's NodeTech, kept in the
+// older per-dispatch shape so the node/network budget table and the
+// design-space sweep cannot disagree.
 type EnergyParams struct {
-	// Per-hop, per-flit repeater energy (pJ): one flit_gate/xy_turn/lxy
-	// activation.  Matches power_rails.v LINK_PJ (9.5 nJ... quoted pJ/cycle).
+	// Repeater energy per cycle a link is active (pJ).
 	RepeaterPJPerHop float64
 	// SerDes energy per byte per hop (pJ).
 	SerdesPJPerByteHop float64
+	// DRAM energy per byte over the full path (pJ).
+	DRAMPJPerByte float64
 
-	// Node rail budgets (W), from power_rails.v per-cycle pJ / 10.
+	// Node rail budgets (W).
+	//   NodeIdleW: the capacity-proportional floor -- DRAM refresh plus
+	//              leakage. It does not fall when the node is idle.
+	//   NodeMacW:  the MAC array at full occupancy, MACs x per-FMA energy.
+	//   NodeDramW: DRAM read energy, charged per byte on the traffic term.
 	NodeIdleW float64
 	NodeMacW  float64
 	NodeDramW float64
+	// WeightBytesPerToken is the DRAM traffic one token's weight streaming
+	// costs. It is the dominant traffic term: 2.9 GB against 3 MB of
+	// activation.
+	WeightBytesPerToken float64
+	ClockHz             float64
 
 	// Shared chassis infrastructure (W).
 	RouterW float64
@@ -52,19 +66,37 @@ type EnergyParams struct {
 	PsuEfficiency float64
 }
 
-// DefaultEnergyParams returns the repo's reference energy model: node rails
-// from power_rails.v (idle 1.15 W, MAC +8.7 W, DRAM +3.0 W), repeater energy
-// from LINK_PJ, and a 92%-efficient supply (matching chassis_power's ETA_PCT).
+// pjAtClock is watts for a per-cycle energy at hz. 1 pJ/cycle at 1 GHz is 1 mW.
+func pjAtClock(pj, hz float64) float64 {
+	return pj * hz / 1e12
+}
+
+// DefaultEnergyParams is the physical model: DRAM refresh and leakage as the
+// node's fixed floor, the MAC array at the specified 192 MACs, and the
+// traffic terms charged per byte.
+//
+// The previous version of this model used the placeholder pJ constants in
+// power_rails.v, which described a per-cycle energy that the 1 GHz clock then
+// multiplied by ten; the node came out at 138 W for a single FMA and two DRAM
+// modules, which is not a number any circuit produces. See optimize.go.
 func DefaultEnergyParams() EnergyParams {
+	t := DefaultNodeTech()
+	s := DefaultServingModel()
+	bf := WgtEncodings()[0]
+	// The specified node: 192 FP64 MACs.
+	const macs = 192
 	return EnergyParams{
-		RepeaterPJPerHop:   9500, // power_rails.v LINK_PJ
-		SerdesPJPerByteHop: 0.5,
-		NodeIdleW:          1.15, // (CORE_IDLE 3000 + IO_IDLE 500 + DRAM_BG 8000)/10 mW
-		NodeMacW:           8.7,  // MAC_PJ 87000/10 mW
-		NodeDramW:          3.0,  // ~DRAM_RD_PJ 40000/10 mW
-		RouterW:            10.0, // chassis_power ROUTER_MW
-		SpineW:             72.0, // chassis_power SPINE_MW
-		PsuEfficiency:      0.92,
+		RepeaterPJPerHop:    t.LinkPJPerBit * 16, // a 128-bit link, per bit
+		SerdesPJPerByteHop:  t.LinkPJPerBit / 8,
+		DRAMPJPerByte:       t.DRAMPJPerByte,
+		NodeIdleW:           t.ModulesPerNode*t.RefreshWPerModule + t.NodeLeakageW + t.FabricIdleW,
+		NodeMacW:            pjAtClock(macs*t.FMAFP64PJ, t.ClockHz),
+		NodeDramW:           0, // charged per byte on the traffic term
+		WeightBytesPerToken: s.WeightBytesPerToken(bf, 1, s.NoSharingDistinct(1)),
+		ClockHz:             t.ClockHz,
+		RouterW:             t.RouterW,
+		SpineW:              t.SpineW,
+		PsuEfficiency:       0.92,
 	}
 }
 
@@ -109,14 +141,25 @@ func AnalyzeNodeNetworkEnergy(dims Dims, tokPSec float64, payloadBytes int, p En
 	dispatches := tokPSec * DispatchesPerToken
 	flitBytes := payloadBytes + wireFramingBytes
 
-	// Network dynamic energy per dispatch (pJ): repeater hops + SerDes.
-	energyPerDispatchPJ := hops * (p.RepeaterPJPerHop + float64(flitBytes)*p.SerdesPJPerByteHop)
-	networkW := dispatches * energyPerDispatchPJ * 1e-12 * 1e9 / 1e9 // pJ/s -> W (1e-12 s^-1)
-	networkW = dispatches * energyPerDispatchPJ / 1e12
+	// LINK_PJ is per active cycle. A flit occupies the link for
+	// ceil(bytes / 16) cycles at the 128-bit projection, on every hop.
+	bpc := int(siliconBytesPerCycle)
+	linkCycles := 1
+	if bpc > 0 && flitBytes > bpc {
+		linkCycles = (flitBytes + bpc - 1) / bpc
+	}
+	energyPerDispatchPJ := hops * (float64(linkCycles)*p.RepeaterPJPerHop + float64(flitBytes)*p.SerdesPJPerByteHop)
+	networkW := dispatches * energyPerDispatchPJ / 1e12
+
+	// The dominant traffic term is not the fabric: it is the weight
+	// streaming, 2.9 GB per token against 3 MB of activation. It is charged
+	// here so the node/network table and the design-space sweep agree.
+	weightPJ := p.WeightBytesPerToken * p.DRAMPJPerByte
+	dramTrafficW := tokPSec * weightPJ / 1e12
 
 	nodeW := float64(nodes) * (p.NodeIdleW + p.NodeMacW + p.NodeDramW)
 	infraW := p.RouterW + p.SpineW
-	rawW := nodeW + infraW + networkW
+	rawW := nodeW + infraW + networkW + dramTrafficW
 	wallW := rawW / p.PsuEfficiency
 
 	netPct := 0.0
@@ -140,19 +183,27 @@ func AnalyzeNodeNetworkEnergy(dims Dims, tokPSec float64, payloadBytes int, p En
 }
 
 // AnalyzeSweepEnergy evaluates the node-network energy budget for every
-// distinct chassis shape in a sweep, all at the same analytic token rate (the
-// conservative cross-layer fabric anchor, Paper §2.8). Fixing the rate isolates
-// the chassis-size effect: larger chassis add nodes and mean NoB hops, so both
-// the node and the network power terms grow even at constant throughput.
+// distinct chassis shape in a sweep, all at the same analytic token rate.
+//
+// The rate is the ACHIEVABLE one -- min(spine, memory, shipped compute) --
+// not the spine ceiling. The spine ceiling is unreachable: the shipped
+// datapath computes at 0.2 tok/s, so evaluating the traffic terms there would
+// describe a machine that does not exist. At the achievable rate the traffic
+// terms are small and the node's refresh floor dominates, which is the
+// operating point the paper quotes.
 func AnalyzeSweepEnergy(pts []BenchmarkPoint, ref ReferenceParams, p EnergyParams) []EnergyAnalysis {
 	seen := map[Dims]bool{}
 	var out []EnergyAnalysis
+	rate := ref.ComputeTokPSec
+	if rate <= 0 {
+		rate = ref.FabricTokPSec
+	}
 	for _, pt := range pts {
 		if seen[pt.Dims] {
 			continue
 		}
 		seen[pt.Dims] = true
-		out = append(out, AnalyzeNodeNetworkEnergy(pt.Dims, ref.FabricTokPSec, ref.PayloadBytes, p))
+		out = append(out, AnalyzeNodeNetworkEnergy(pt.Dims, rate, ref.PayloadBytes, p))
 	}
 	return out
 }
@@ -182,7 +233,7 @@ func AnalyzeMemoryChannels(perChannelGBps float64, nodeCount int, elemBytes int,
 		modules := c / SubChannelsPerModule
 		note := fmt.Sprintf("node_mem %d-channel interleave", c)
 		if modules == ReferenceModules {
-			note += " (reference: 2x64 GB 192-bit LPCAMM2)"
+			note += " (reference: 2x64 GB 192-bit CAMM2)"
 		}
 		rows = append(rows, MemChannelRow{
 			Channels:       c,
@@ -210,7 +261,7 @@ func DefaultMemChannelCounts() []int {
 // from (256 GB/s / 16 = 16 GB/s per 12-bit sub-channel).
 const PerNodeChannelGBps = 256.0 / 16.0 // 16 GB/s/sub-channel
 
-// One 64 GB 192-bit LPCAMM2/LPDDR6 module is eight 24-bit channels = sixteen
+// One 64 GB 192-bit CAMM2/LPDDR6 module is eight 24-bit channels = sixteen
 // 12-bit sub-channels.  The reference node pairs two of them (128 GB, 384-bit,
 // ~512 GB/s), so ReferenceModules = 2 and the node carries 32 sub-channels.
 const (
@@ -229,10 +280,12 @@ func (r *BenchmarkReport) RenderEnergy() string {
 			e.Dims.String(), e.Nodes, e.AvgHops, e.TokPSec, e.NetworkW, e.NodeW,
 			e.InfraW, e.WallW, e.NetworkPct))
 	}
-	sb.WriteString("  network = (270 dispatches/token) x mean NoB hops x per-hop repeater+SerDes energy;\n")
+	sb.WriteString("  network = activation flits/token x hops x (link cycles x repeater + SerDes);\n")
 	sb.WriteString("  hops = E|layer diff| + E|dx| + E|dy| (dimension-order spine + X/Y);\n")
-	sb.WriteString("  node = nodes x (idle 1.15 W + MAC 8.7 W + DRAM 3.0 W) from power_rails.v;\n")
-	sb.WriteString("  wall = (node+infra+network)/0.92 (PSU); the repeater network is a small share.\n")
+	sb.WriteString("  node = nodes x (DRAM refresh + leakage + the 192-MAC array at full\n")
+	sb.WriteString("  occupancy) from the physical energy model; the refresh term is 52% of the fully-busy chassis (93% at idle);\n")
+	sb.WriteString("  the dominant TRAFFIC term is the weight streaming (2.9 GB/token), not the\n")
+	sb.WriteString("  fabric; wall = (node+infra+network+DRAM traffic)/0.92 (PSU).\n")
 
 	sb.WriteString("\n=== Per-node multi-channel memory (node_mem.v interleave, model inputs) ===\n")
 	sb.WriteString(fmt.Sprintf("%-9s %-8s %-12s %-12s %-12s %-13s %s\n",
@@ -244,7 +297,7 @@ func (r *BenchmarkReport) RenderEnergy() string {
 			m.Channels, m.Modules, m.PerChannelGBps, m.NodeGBps, m.ChassisTBps, m.BytesPerBeat, m.Note))
 	}
 	sb.WriteString("  node BW = per-channel x channels; bytes/beat = channels x element width;\n")
-	sb.WriteString("  one 64 GB 192-bit LPCAMM2 module = 16 sub-channels; reference node = 2 modules\n")
+	sb.WriteString("  one 64 GB 192-bit CAMM2 module = 16 sub-channels; reference node = 2 modules\n")
 	sb.WriteString("  (128 GB, 384-bit, ~512 GB/s) = 32 sub-channels.\n")
 	sb.WriteString("  (node.v MEM_CHAN ingest); per-channel latency is unchanged by interleaving.\n")
 	return sb.String()

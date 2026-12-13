@@ -172,6 +172,13 @@ EOF
               export GOCACHE=$TMPDIR/go-cache
               export GOTOOLCHAIN=local
               chmod -R u+w .
+
+              echo "=== Running Go co-sim tests ==="
+              # The fast matrix below exercises the generators and HDL benches;
+              # this covers the model and claims tests that guard the paper and
+              # README figures.
+              ( cd sim && go test ./internal/pnm/ )
+
               make verify-fabric
             '';
 

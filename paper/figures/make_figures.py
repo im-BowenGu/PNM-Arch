@@ -217,18 +217,21 @@ def fig_doorbell():
 def fig_roofline():
     fig, ax = plt.subplots(figsize=(6.4, 3.6))
     x = [10, 1000]
+    # The node as instantiated: one FMA, waited out, at 1 GHz -> 2 GFLOP/s.
+    # The 192-MAC array is a projection and is drawn separately.
     for bal, peak, color, label in [
-            (1.5, 384.0, "#33475e", "FP64 (384 GFLOP/s, 1.5 FLOP/byte)"),
-            (3.0, 768.0, "#4f7dbc", "FP16 (768 GFLOP/s, 3.0 FLOP/byte)"),
-            (6.0, 1536.0, "#9a6a1d", "INT8 (1.5 TOPS, 6.0 FLOP/byte)")]:
+            (0.0039, 2.0, "#7a2e2e", "FP64 shipped (1 FMA/node, 2 GFLOP/s)"),
+            (0.75, 384.0, "#33475e", "FP64 192-MAC array (384 GFLOP/s)"),
+            (1.5, 768.0, "#4f7dbc", "FP16 192-MAC array (768 GFLOP/s)"),
+            (3.0, 1536.0, "#9a6a1d", "INT8 192-MAC array (1.5 TOPS)")]:
         xs = [10, peak / bal, 1000]
         ys = [min(v * bal, peak) for v in xs]
         ax.plot(xs, ys, color=color, lw=1.6, label=label)
     for xpos, label, color, ls in [(512, "LPDDR6 node 512 GB/s (2 modules)", "#2f5d2f", "-"),
-                                   (256, "LPDDR6 module 256 GB/s", "#3d6b3d", "--"),
+                                   (256, "LPDDR6 module 256 GB/s (half the node bus)", "#3d6b3d", "--"),
                                    (90, "DDR5 90 GB/s", "#8a3d3d", "--")]:
         ax.axvline(xpos, color=color, lw=1.0, ls=ls)
-        ax.text(xpos * 1.04, 14.0, label, rotation=90, fontsize=7,
+        ax.text(xpos * 1.04, 0.6, label, rotation=90, fontsize=7,
                 color=color, va="bottom")
     # workload intensity bands (slopes from origin)
     for lo, hi, color, label in [(0.3, 0.5, "#7a9e4f", "7-pt FP64 stencil\n0.3–0.5 FLOP/byte"),
@@ -240,7 +243,7 @@ def fig_roofline():
     ax.set_xscale("log")
     ax.set_yscale("log")
     ax.set_xlim(10, 1000)
-    ax.set_ylim(10, 8000)
+    ax.set_ylim(0.4, 8000)
     ax.set_xlabel("memory bandwidth (GB/s); slope from the origin = arithmetic intensity")
     ax.set_ylabel("FLOP/s per node")
     ax.grid(True, which="major", lw=0.3, alpha=0.4)

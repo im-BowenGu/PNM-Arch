@@ -376,7 +376,7 @@ type Program struct {
 	KVCache   bool // instantiate kv_cache_bank per column (ScenarioKV)
 	KV        *KVPlan
 	KVDepth   int // kv_cache_bank BANK_DEPTH (0 = default 1024; kvflow uses 4)
-	// MemChannels: node_mem.v CHANNELS per node (one 192-bit LPCAMM2 module
+	// MemChannels: node_mem.v CHANNELS per node (one 192-bit CAMM2 module
 	// each).  <= 0 omits the memory subsystem; the reference chassis pairs two
 	// 64 GB modules (ReferenceModules), giving 384 bits / ~512 GB/s per node.
 	MemChannels int

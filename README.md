@@ -351,15 +351,20 @@ in the same repo: a 512-node / 64 TB distributed spatial PNM chassis built
 around commodity LPDDR6, deterministic wormhole routing, and a hardware
 doorbell. That larger design is useful context and motivation (including
 BitNet/AI-style workloads as a motivating class), but its system-level numbers
-are **projections** and are kept in the paper/docs — not presented as measured
-VeriFabric tile results.
+are **projections** unless labelled otherwise, and are kept in the paper/docs —
+not presented as measured VeriFabric tile results. The datapath shipped here is
+one FMA per node, so single-stream serving is compute-bound at ~0.2 tokens/s;
+the 197 TFLOPS FP64 figure describes the specified 192-MAC node, not the
+instantiated one.
 
 | Background chassis figure | Value (projection unless noted) |
 |---|---|
 | Reference shape | 512 nodes (8 layers × 8×8), 64 TB |
 | Node-local DRAM bandwidth | ~262 TB/s aggregate (512 × ~512 GB/s), not fabric bandwidth |
 | Fabric bandwidth | ~2 TB/s per direction across the spine |
-| Chassis power (fully active) | ~9.9 kW (~19 W/node); ~52% DRAM refresh floor |
+| Compute | 197 TFLOPS FP64 as specified; 1.024 TFLOPS as instantiated (one FMA per node) |
+| Serving | ~0.2 tokens/s single stream, compute-bound; the fabric ceiling is ~8.4e5 tokens/s |
+| Chassis power (fully active) | ~9.9 kW (~19 W per node); ~52% DRAM refresh floor (~93% at idle) |
 | Gate | Hardware doorbell (1-cycle in testbench) |
 | Status | Architecture/spec + RTL co-sim + Go/C harness; no silicon |
 

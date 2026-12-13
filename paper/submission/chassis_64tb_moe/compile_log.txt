@@ -3502,6 +3502,6 @@ Wrote program: /data/Projects/PNM-Arch-Paper/Paper/submission/chassis_64tb_moe/g
 
 # Spine Sizing
 # spine_layers = 8
-# link_rate = 16 GB/s per lane
+# link_rate = 16 GB/s per link
 # spine_aggregate = ~2 TB/s per direction
 

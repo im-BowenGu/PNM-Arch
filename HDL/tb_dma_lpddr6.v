@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // =============================================================================
-// tb_dma_lpddr6 — Host and BMC DMA to LPCAMM2/LPDDR6 testbench
+// tb_dma_lpddr6 — Host and host-bridge DMA to LPCAMM2/LPDDR6 testbench
 //
 // Proves memory access paths:
 //   Path 1: Pi (SPI) -> pi_bridge -> arbiter -> DMA engine -> pcb_link -> LPDDR6

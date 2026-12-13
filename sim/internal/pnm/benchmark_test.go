@@ -124,15 +124,15 @@ func TestAnalyzeDRAMMath(t *testing.T) {
 	if lpddr6.AggregateGBps != wantAgg {
 		t.Errorf("LPDDR6 aggregate = %v, want %v", lpddr6.AggregateGBps, wantAgg)
 	}
-	// Bandwidth-bound: effective GB/s * 1e9 / (270 * (32+7)).
 	eff := wantAgg * (1 - 0.02) * 1e9
-	bytesPerTok := 270.0 * float64(32+wireFramingBytes)
+	bytesPerTok := ref.DispatchesPerTok * float64(ref.PayloadBytes+wireFramingBytes)
 	wantBand := eff / bytesPerTok
 	if got := lpddr6.BandTokPSec; got != wantBand {
 		t.Errorf("LPDDR6 BW-bound tok/s = %v, want %v", got, wantBand)
 	}
-	// Serial floor: 1 / (30 x 18 ns) -- strict worst case, so for LPDDR6 the
-	// memory ceiling is the latency term, comfortably above the alpha=7/8 anchor.
+	if bytesPerTok < 1e6 {
+		t.Errorf("bytes/token = %v, still the 32-byte model", bytesPerTok)
+	}
 	wantSerial := 1e9 / (30.0 * 18.0)
 	if got := lpddr6.SerialTokPSec; got != wantSerial {
 		t.Errorf("LPDDR6 serial floor = %v, want %v", got, wantSerial)
@@ -140,30 +140,21 @@ func TestAnalyzeDRAMMath(t *testing.T) {
 	if lpddr6.MemoryTokPSec != wantSerial {
 		t.Errorf("LPDDR6 memory ceiling = %v, want serial floor %v", lpddr6.MemoryTokPSec, wantSerial)
 	}
-	wantHeadroom := wantSerial / ref.FabricTokPSec
-	if got := lpddr6.Headroom; got != wantHeadroom {
-		t.Errorf("LPDDR6 headroom = %v, want %v", got, wantHeadroom)
+	if lpddr6.CeilingTokPSec != ref.ComputeTokPSec {
+		t.Errorf("ceiling = %v, want shipped compute %v", lpddr6.CeilingTokPSec, ref.ComputeTokPSec)
 	}
-	if lpddr6.Headroom < 1 {
-		t.Errorf("LPDDR6 headroom = %v, want >= 1 at the alpha=7/8 anchor", lpddr6.Headroom)
-	}
-	if !strings.Contains(lpddr6.BoundBy, "fabric transport") {
-		t.Errorf("LPDDR6 bound-by = %q, want fabric transport", lpddr6.BoundBy)
+	if !strings.Contains(lpddr6.BoundBy, "compute") {
+		t.Errorf("LPDDR6 bound-by = %q, want shipped compute", lpddr6.BoundBy)
 	}
 	if lpddr6.MeasuredTokPSec != 3.5e6 {
 		t.Errorf("LPDDR6 measured = %v, want the value passed in (3.5e6)", lpddr6.MeasuredTokPSec)
 	}
-	// HBM3E's ~100 ns read latency drops the serial floor below the conservative
-	// anchor, flipping the binding term to memory.
 	hbm := rows[4]
 	if hbm.SerialTokPSec > wantSerial {
 		t.Errorf("HBM serial floor = %v, must be worse than LPDDR6 (%v)", hbm.SerialTokPSec, wantSerial)
 	}
-	if hbm.Headroom >= 1 {
-		t.Errorf("HBM headroom = %v, want < 1 (memory-latency bound)", hbm.Headroom)
-	}
-	if !strings.Contains(hbm.BoundBy, "memory") || !strings.Contains(hbm.BoundBy, "latency") {
-		t.Errorf("HBM bound-by = %q, want memory serial read latency", hbm.BoundBy)
+	if !strings.Contains(hbm.BoundBy, "compute") {
+		t.Errorf("HBM bound-by = %q, want compute (not the old 1.1e6 fabric anchor)", hbm.BoundBy)
 	}
 }
 
@@ -214,7 +205,7 @@ func TestRenderDRAMTable(t *testing.T) {
 		"HBM3E (H100-class stack)",
 		"BW-bound",
 		"serial-floor",
-		"fabric transport",
+		"compute",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("render missing %q", want)

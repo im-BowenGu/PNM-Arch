@@ -13,9 +13,10 @@ package pnm
 //     the fabric is deterministic, so cycle counts carry over unchanged while
 //     per-cycle payload scales by 16.
 //
-//  2. Projected model-level throughput and cost/TCO, from the paper's stated
-//     parameters (270 dispatches/token, $/GB, power). These are analytic
-//     projections, clearly labelled, on top of the measured substrate.
+//  2. Projected model-level throughput and cost/TCO. Token rate is
+//     min(spine, DRAM, shipped compute) from serving.go — activation-sized
+//     flits, not 32-byte token ids. The sweep's tokens/s column is a transport
+//     extrapolation and is not the serving ceiling.
 //
 // `pnmhost benchmark` runs this and optionally exports CSV/JSON.
 
@@ -81,8 +82,9 @@ const (
 	siliconClockHz       = 1e9
 	// Framing overhead per flit on the wire (LAYER|MODULE|CTRL|LEN_LO|LEN_HI|CRC x2)
 	wireFramingBytes = 7
-	// Gemma-4-class reference: dispatches per generated token (Paper §2.6).
-	DispatchesPerToken = 270.0
+	// One-way hidden-state flits per Gemma-4 token (serving.go). Not 270
+	// one-way visits of a 32-byte token id.
+	DispatchesPerToken = ActivationFlitsPerToken
 )
 
 // BenchmarkProgram builds a controlled benchmark program: `flits` routed flits
@@ -181,9 +183,9 @@ func CostModel() []CostModelRow {
 			System:    "PNM 512-node chassis (LPDDR6 + DUV MAC)",
 			Capacity:  "64 TB",
 			Aggregate: "~262 TB/s node-local",
-			Power:     "~10 kW (15 W/node)",
-			CostUSD:   "~$1.0M (~$2,000/node BOM)",
-			CostPerGB: "~$16/GB",
+			Power:     "~9.9 kW wall (19 W/node; ~52% DRAM refresh of the fully-busy chassis (~93% at idle), a capacity floor)",
+			CostUSD:   "~$1.0M DRAM; ASIC NRE and PHY not in the $40 line",
+			CostPerGB: "~$16/GB DRAM only",
 			ModelFlex: "any model/program (compile-time schedule)",
 		},
 		{
@@ -289,34 +291,49 @@ type DRAMSpec struct {
 type ReferenceParams struct {
 	ChassisNodes     int     // 512 nodes
 	ModelLayers      int     // 30 decoder layers per token (Gemma-4-class fixture)
-	DispatchesPerTok float64 // 270 dispatches per generated token
-	PayloadBytes     int     // token-dispatch payload bytes (matches the 32-byte sweep point)
-	FabricTokPSec    float64 // conservative cross-layer fabric anchor (Paper §2.8, alpha=7/8)
+	DispatchesPerTok float64 // one-way activation flits per token (serving.go)
+	PayloadBytes     int     // hidden-state bytes, not a token id
+	FabricTokPSec    float64 // spine aggregate at alpha=7/8, activation-sized
+	ComputeTokPSec   float64 // shipped 1-MAC node + 1-MAC gate, single stream
 }
 
-// DefaultReferenceParams is the paper's reference chassis. FabricTokPSec is the
-// honest cross-layer sizing R = B/(alpha*S) at alpha=7/8 (~3e8 dispatches/s /
-// 270 = ~1.1e6 tok/s) -- the sizing the paper argues for, not the optimistic
-// layer-local corner.
+// DefaultReferenceParams is the Gemma-4 reference chassis. PayloadBytes is the
+// hidden state. FabricTokPSec is the spine aggregate once those activations
+// actually cross it. ComputeTokPSec is the shipped one-MAC datapath, which
+// binds a single stream far below the spine.
 func DefaultReferenceParams() ReferenceParams {
-	return ReferenceParams{ChassisNodes: 512, ModelLayers: 30, DispatchesPerTok: DispatchesPerToken, PayloadBytes: 32, FabricTokPSec: 1.1e6}
+	s := DefaultServingModel()
+	return ReferenceParams{
+		ChassisNodes:     512,
+		ModelLayers:      s.Layers,
+		DispatchesPerTok: s.OneWayFlits(),
+		PayloadBytes:     s.HiddenBytes(),
+		FabricTokPSec:    s.SpineTokPerSec(),
+		ComputeTokPSec:   s.ComputeTokPerSec(),
+	}
 }
 
-// DRAMTypes returns the memory-class table. Bandwidth anchors: LPDDR6 512
-// GB/s/node is the paper's §2.4 dual-module figure (two 64 GB 192-bit
-// LPCAMM2 modules per node, 384-bit total); DDR5 is the repo's §3.7 dual-slot
-// DDR5-5600 baseline (~90 GB/s); the LPDDR5/5X rows pair the repo's RTL
-// controller profiles (CAS 16 / CAS 14, see AGENTS.md) with published-typical
-// x32 rates; HBM3E and GDDR6 rows are aggregate-class figures for the
-// latency/capacity contrast. All are characterized model inputs.
+// DRAMTypes returns the memory-class table. Bandwidth anchors:
+//   - LPDDR6: the paper's reference node -- 2x 64 GB 192-bit CAMM2 at
+//     10.7 Gb/s/pin (384-bit, ~512 GB/s). JESD209-6 gives LPDDR6 a 24-bit
+//     channel, so a CAMM2 module is 8x24 = 192 bits.
+//   - LPDDR5X: one 128-bit LPCAMM2 module (JESD318) at 8533 MT/s. LPDDR5X
+//     has a 16-bit channel, so LPCAMM2 is 8x16 = 128 bits -- the same
+//     socketable form factor, half the width, which is why it trims
+//     per-node bandwidth to ~136 GB/s against LPDDR6's 256 GB/s per module.
+//   - LPDDR5 and DDR5: dual-slot x64-bit baselines.
+//   - HBM3E and GDDR6: aggregate-class figures for the latency/capacity
+//     contrast.
+//
+// All are characterized model inputs.
 func DRAMTypes() []DRAMSpec {
 	return []DRAMSpec{
 		{Name: "LPDDR6 (reference)", PerNodeGBps: 512, LatencyNS: 18, RefreshPct: 0.02,
-			Note: "paper §2.4 node: 2x64 GB 192-bit LPCAMM2 modules (384-bit, ~512 GB/s)"},
-		{Name: "LPDDR5X", PerNodeGBps: 68, LatencyNS: 15, RefreshPct: 0.02,
-			Note: "published-typical x32 @ 8533 MT/s; repo RTL profile CAS 14"},
+			Note: "paper §2.4 node: 2x64 GB 192-bit CAMM2 modules (384-bit, ~512 GB/s)"},
+		{Name: "LPDDR5X", PerNodeGBps: 136, LatencyNS: 15, RefreshPct: 0.02,
+			Note: "one 128-bit LPCAMM2 module (JESD318) @ 8533 MT/s; 128-bit = 4 x32 channels = 8 x16 sub-channels"},
 		{Name: "LPDDR5", PerNodeGBps: 51, LatencyNS: 20, RefreshPct: 0.02,
-			Note: "published-typical x32 @ 6400 MT/s; repo RTL profile CAS 16"},
+			Note: "published-typical x64-bit @ 6400 MT/s; repo RTL profile CAS 16"},
 		{Name: "DDR5-5600 (baseline)", PerNodeGBps: 90, LatencyNS: 16, RefreshPct: 0.02,
 			Note: "repo §3.7 node baseline: dual-slot DDR5-5600 (~90 GB/s)"},
 		{Name: "HBM3E (H100-class stack)", PerNodeGBps: 3350, LatencyNS: 100, RefreshPct: 0.01,
@@ -335,36 +352,30 @@ type DRAMAnalysis struct {
 		ModelLayers      int     `json:"model_layers"`
 		DispatchesPerTok float64 `json:"dispatches_per_token"`
 		PayloadBytes     int     `json:"payload_bytes"`
-		FabricAnchor     float64 `json:"fabric_anchor_tok_sec"` // conservative alpha=7/8 anchor
+		FabricAnchor     float64 `json:"fabric_anchor_tok_sec"`
+		ComputeTokPSec   float64 `json:"compute_tok_sec"`
 	} `json:"reference"`
 
-	AggregateGBps   float64 `json:"aggregate_gbps"`    // PerNodeGBps x chassis nodes
-	BandTokPSec     float64 `json:"bandwidth_tok_sec"` // DRAM-bandwidth-bound tokens/s
-	SerialTokPSec   float64 `json:"serial_tok_sec"`    // serial memory-latency floor (tokens/s)
-	MemoryTokPSec   float64 `json:"memory_tok_sec"`    // min(bandwidth, serial) -- DRAM-imposed ceiling
-	MeasuredTokPSec float64 `json:"measured_tok_sec"`  // measured reference-chassis (8x8x8, 32-B) fabric rate
-	Headroom        float64 `json:"headroom_x"`        // MemoryTokPSec / FabricAnchor; >1 = fabric binds
-	BoundBy         string  `json:"bound_by"`          // which term binds at the fabric anchor
+	AggregateGBps   float64 `json:"aggregate_gbps"`
+	BandTokPSec     float64 `json:"bandwidth_tok_sec"`
+	SerialTokPSec   float64 `json:"serial_tok_sec"`
+	MemoryTokPSec   float64 `json:"memory_tok_sec"`
+	MeasuredTokPSec float64 `json:"measured_tok_sec"`
+	CeilingTokPSec  float64 `json:"ceiling_tok_sec"`
+	Headroom        float64 `json:"headroom_x"` // MemoryTokPSec / ceiling
+	BoundBy         string  `json:"bound_by"`
 }
 
 // AnalyzeDRAM evaluates every memory class against the paper's reference
 // chassis and the fabric transport anchors.
 //
-//   - BandTokPSec: DRAM bandwidth alone could sustain
-//     aggregate_BW*(1-refresh) / (270 dispatches/token x dispatch bytes)
-//     tokens/s. The aggregate chassis bandwidth (262 TB/s at LPDDR6) swamps
-//     the ~10 KB of traffic a token generates, so bandwidth never binds.
-//   - SerialTokPSec: a strict floor that charges each of the ModelLayers
-//     decode layers one DRAM read-to-first-data wait -- 1/(layers x read
-//     latency). Compute, queueing, and the softmax round trip are excluded;
-//     real weight-streaming reads are pipelined across the 32 sub-channels
-//     (Paper §2.16), so this is the worst case, not the typical read.
-//   - MemoryTokPSec = min(bandwidth, serial); Headroom = MemoryTokPSec / the
-//     conservative fabric anchor. Headroom > 1 means the fabric transport,
-//     not the memory class, sets the token-rate ceiling at the honest alpha
-//     = 7/8 sizing; the measured reference-chassis rate (MeasuredTokPSec,
-//     8x8x8/32-B sweep point) is shown for contrast at the optimistic
-//     layer-local corner.
+//   - BandTokPSec: aggregate_BW*(1-refresh) / (activation flits x hidden bytes).
+//     Node-local DRAM still does not bind; the bytes that matter are the
+//     hidden state on the fabric, not a 32-byte token id.
+//   - SerialTokPSec: 1/(layers x read latency). A latency floor, not a
+//     compute model.
+//   - Ceiling is min(memory, spine, shipped 1-MAC compute). On this datapath
+//     compute binds, for every memory class.
 func AnalyzeDRAM(specs []DRAMSpec, ref ReferenceParams, measuredTokPSec float64) []DRAMAnalysis {
 	out := make([]DRAMAnalysis, 0, len(specs))
 	for _, s := range specs {
@@ -386,15 +397,22 @@ func AnalyzeDRAM(specs []DRAMSpec, ref ReferenceParams, measuredTokPSec float64)
 		a.Point.DispatchesPerTok = ref.DispatchesPerTok
 		a.Point.PayloadBytes = ref.PayloadBytes
 		a.Point.FabricAnchor = ref.FabricTokPSec
-		if ref.FabricTokPSec > 0 {
-			a.Headroom = memTok / ref.FabricTokPSec
+		a.Point.ComputeTokPSec = ref.ComputeTokPSec
+		ceil := memTok
+		why := "memory " + bound
+		if ref.FabricTokPSec > 0 && ref.FabricTokPSec < ceil {
+			ceil = ref.FabricTokPSec
+			why = "spine (activation-sized, alpha=7/8)"
 		}
-		if a.Headroom >= 1 {
-			a.BoundBy = "fabric transport (memory " + bound + " headroom " +
-				fmt.Sprintf("%.1f", a.Headroom) + "x at the alpha=7/8 anchor)"
-		} else {
-			a.BoundBy = "memory " + bound
+		if ref.ComputeTokPSec > 0 && ref.ComputeTokPSec < ceil {
+			ceil = ref.ComputeTokPSec
+			why = "shipped compute (1 MAC/node, issue-then-wait FMA)"
 		}
+		a.CeilingTokPSec = ceil
+		if ceil > 0 {
+			a.Headroom = memTok / ceil
+		}
+		a.BoundBy = why
 		out = append(out, a)
 	}
 	return out
@@ -429,6 +447,7 @@ type BenchmarkReport struct {
 	Energy         []EnergyAnalysis  `json:"energy_estimate"`
 	MemoryChannels []MemChannelRow   `json:"memory_channels"`
 	WeightFormats  []WeightFormatRow `json:"weight_formats"`
+	Optimize       []OptimizeResult  `json:"optimize_sweep"`
 }
 
 // Render prints a human-readable benchmark report.
@@ -445,7 +464,8 @@ func (r *BenchmarkReport) Render() string {
 	}
 	sb.WriteString("  * silicon-equivalent CHASSIS aggregate bandwidth (1 GHz x 128-bit links, cycle-exact\n")
 	sb.WriteString("    fabric over parallel layer slices; per-node serialized in vvp at 100 MHz).\n")
-	sb.WriteString(fmt.Sprintf("  ** model-level tokens/s = dispatches/s / %g dispatches/token (Paper §2.6, analytic).\n", DispatchesPerToken))
+	sb.WriteString(fmt.Sprintf("  ** transport extrapolation only: dispatches/s / %g activation flits/token.\n", DispatchesPerToken))
+	sb.WriteString("     Not the serving rate. See the DRAM table ceiling (compute binds).\n")
 	sb.WriteString("\n=== Cost / TCO model (paper projections + vendor claims, none measured here) ===\n")
 	sb.WriteString(fmt.Sprintf("%-42s %-40s %-26s %-18s %-34s %-20s %s\n",
 		"system", "capacity", "aggregate BW", "power", "cost (USD)", "$/GB", "model flexibility"))
@@ -472,14 +492,12 @@ func (r *BenchmarkReport) Render() string {
 			d.Spec.Name, d.Spec.PerNodeGBps, d.Spec.LatencyNS, d.AggregateGBps/1000,
 			d.BandTokPSec, d.SerialTokPSec, d.Point.FabricAnchor, d.MeasuredTokPSec, d.Headroom, d.BoundBy))
 	}
-	sb.WriteString("  BW-bound = chassis aggregate BW x (1-refresh) / (270 dispatches/token x dispatch bytes);\n")
-	sb.WriteString("  serial-floor = 1/(30 decode layers x read latency) -- strict worst case: real streaming\n")
-	sb.WriteString("  reads pipeline across 32 sub-channels (Paper Sec 2.16); fabric(7/8) anchor = the honest\n")
-	sb.WriteString("  alpha=7/8 cross-layer sizing (Sec 2.8, ~1.1M tok/s); measured = reference chassis\n")
-	sb.WriteString("  sweep point (8x8x8, 32-B payload);\n")
-	sb.WriteString("  headroom = min(bandwidth, serial)/anchor -> >1 means the fabric, not the memory class,\n")
-	sb.WriteString("  sets the token-rate ceiling (below the optimistic layer-local corner).\n")
+	sb.WriteString("  BW-bound = chassis aggregate BW x (1-refresh) / (activation flits x hidden bytes);\n")
+	sb.WriteString("  serial-floor = 1/(30 layers x read latency); fabric(7/8) = spine / cross-layer\n")
+	sb.WriteString("  activation bytes (not 32-byte token ids); ceiling = min(memory, spine, shipped 1-MAC compute).\n")
+	sb.WriteString("  The sweep tokens/s column is a transport extrapolation, not this ceiling.\n")
 	sb.WriteString(r.RenderEnergy())
+	sb.WriteString(RenderOptimize(r.Optimize))
 	return sb.String()
 }
 
@@ -532,6 +550,7 @@ func RunBenchmark(cfg BenchmarkConfig, outDir string) (bool, string) {
 	rep.DRAM = AnalyzeDRAM(DRAMTypes(), ref, referenceFabricTokPSec(pts))
 	rep.Energy = AnalyzeSweepEnergy(pts, ref, DefaultEnergyParams())
 	rep.MemoryChannels = AnalyzeMemoryChannels(PerNodeChannelGBps, ref.ChassisNodes, 2, DefaultMemChannelCounts())
+	rep.Optimize = OptimizeSweep(DefaultServingModel(), DefaultNodeTech(), ref.ChassisNodes)
 	out := rep.Render()
 	if outDir != "" {
 		_ = os.MkdirAll(outDir, 0o755)

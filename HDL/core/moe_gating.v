@@ -28,7 +28,14 @@ module moe_gating #(
     parameter NUM_EXPERTS = 16,          // total experts per layer
     parameter HIDDEN_DIM  = 64,          // hidden dimension of gating projection
     parameter TOP_K       = 4,           // experts selected per token
-    parameter ADDR_BITS   = 10           // log2(HIDDEN_DIM) max
+    parameter ADDR_BITS   = 10,          // address bits for the hidden-state port
+    // Address bits for the WEIGHT port. The weight store is
+    // NUM_EXPERTS*HIDDEN_DIM words, which is wider than the hidden port: at
+    // the reference geometry (128 x 2816) it needs 19 bits. Sizing this from
+    // ADDR_BITS would make the upper 7/8 of the store unreachable while the
+    // read side still indexed all of it.
+    parameter WEIGHT_ADDR_BITS = ((NUM_EXPERTS*HIDDEN_DIM) > (1 << ADDR_BITS))
+                                 ? $clog2(NUM_EXPERTS*HIDDEN_DIM) : ADDR_BITS
 )(
     input  wire        clk,
     input  wire        rst_n,
@@ -44,7 +51,7 @@ module moe_gating #(
 
     // -- Weight SRAM write port (loaded during boot) ----------------------
     input  wire        weight_load,
-    input  wire [ADDR_BITS-1:0] weight_addr,  // linear index into weights[]
+    input  wire [WEIGHT_ADDR_BITS-1:0] weight_addr,  // linear index into weights[]
     input  wire [15:0] weight_data,      // BF16 weight value
 
     // -- Expert coordinate map (layer, module_id per expert) ---------------

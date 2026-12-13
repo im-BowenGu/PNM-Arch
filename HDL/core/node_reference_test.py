@@ -175,6 +175,7 @@ def run(n, eff, cu, mxfp4_shift, gu, dw, hidden, mem_chan=1):
         ["iverilog", "-g2005", "-s", "tb_node", "-o", vvp,
          os.path.join(HERE, "tb_node.v"),
          os.path.join(HERE, "node.v"),
+         os.path.join(os.path.dirname(HERE), "clk_gate.v"),
          os.path.join(HERE, "arith_unit.v"),
          os.path.join(HERE, "bf16_fma.v"),
          os.path.join(HERE, "fp16_fma.v"),
@@ -186,6 +187,7 @@ def run(n, eff, cu, mxfp4_shift, gu, dw, hidden, mem_chan=1):
          os.path.join(HERE, "fp4_mac.v"),
          os.path.join(HERE, "ternary_acc.v"),
          "-I", HERE,
+         "-I", os.path.dirname(HERE),  # clk_gate.v lives one level up
          "-P", "tb_node.N=%d" % n,
          "-P", "tb_node.EFF=%d" % eff,
          "-P", "tb_node.CU_TYPE=%d" % cu,

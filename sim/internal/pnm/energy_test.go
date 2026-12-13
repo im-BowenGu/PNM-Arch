@@ -60,12 +60,24 @@ func TestAnalyzeNodeNetworkEnergy(t *testing.T) {
 	if math.Abs(e.InfraW-(p.RouterW+p.SpineW)) > 1e-9 {
 		t.Errorf("infra W=%v want %v", e.InfraW, p.RouterW+p.SpineW)
 	}
-	// Wall >= raw; network is a small share of a 512-node chassis.
+	// Wall >= raw. At the achievable rate the traffic terms are small and the
+	// node's refresh floor dominates, so the network share is a few percent.
 	if e.WallW < e.NodeW+e.InfraW+e.NetworkW-1e-6 {
 		t.Errorf("wall %v < raw sum", e.WallW)
 	}
 	if e.NetworkPct <= 0 || e.NetworkPct > 5 {
 		t.Errorf("network share %v%% out of expected (0,5]", e.NetworkPct)
+	}
+	// The node is ~19 W at the specified configuration: the 10 W DRAM refresh
+	// floor plus the 8.6 W 192-MAC array (plus ~0.7 W leakage). This is the
+	// figure the paper quotes, and it is what separates the physical
+	// model from the old placeholder pJ constants.
+	wantNodeW := 512 * (p.NodeIdleW + p.NodeMacW + p.NodeDramW)
+	if math.Abs(e.NodeW-wantNodeW) > 1e-6 {
+		t.Errorf("node W=%v want %v", e.NodeW, wantNodeW)
+	}
+	if perNode := e.NodeW / 512; perNode < 12 || perNode > 20 {
+		t.Errorf("node power %v W/node, want 12-20 W", perNode)
 	}
 	if e.EnergyPJ <= 0 {
 		t.Errorf("energy/token=%v want >0", e.EnergyPJ)

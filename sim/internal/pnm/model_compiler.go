@@ -409,7 +409,7 @@ func (mc *ModelCompiler) EmitSchema() string {
 
 	b.WriteString("\n# Spine Sizing\n")
 	b.WriteString(fmt.Sprintf("# spine_layers = %d\n", mc.Dims.Layers))
-	b.WriteString(fmt.Sprintf("# link_rate = 16 GB/s per lane\n"))
+	b.WriteString(fmt.Sprintf("# link_rate = 16 GB/s per link\n"))
 	b.WriteString(fmt.Sprintf("# spine_aggregate = ~2 TB/s per direction\n"))
 
 	return b.String()

@@ -1,6 +1,6 @@
 (librepcb_package 22c6912c-567f-4004-94d5-439c71c6963c
- (name "LPCAMM2-644")
- (description "LPCAMM2/LPDDR6 CAMM2 socket, 644-ball, 0.4mm pitch, 53x11.5mm")
+ (name "CAMM2-644")
+ (description "CAMM2/LPDDR6 CAMM2 socket, 644-ball, 0.4mm pitch, 53x11.5mm")
  (keywords "lpcamm2,lpddr6,camm,socket")
  (author "PNM Project")
  (version "0.1")

@@ -25,19 +25,25 @@ The complete documentation for *Breaking the HBM wall*: the architecture, the pa
 *Breaking the HBM wall*: a distributed spatial Processing-Near-Memory machine
 built from commodity LPDDR6 CAMM2 modules, mature-node DUV MAC ASICs, and a
 deterministic single-spine wormhole fabric. Reference chassis: 512 nodes
-(8 layers × 8×8), 64 TB, ~262 TB/s aggregate node-local bandwidth, ~197 TFLOPS
-FP64, 8–10 kW, ~$16/GB.
+(8 layers × 8×8), 64 TB, ~262 TB/s aggregate node-local bandwidth, 197 TFLOPS
+FP64 as specified (1.024 TFLOPS as instantiated, one FMA per node), ~19 W per
+node, ~9.9 kW per chassis — ~52% of it DRAM refresh, a capacity-proportional
+floor. ~$16/GB for DRAM only. One request alone is ~0.2 tok/s (compute-bound);
+the chassis in aggregate is 208 tok/s as instantiated and 39,872 tok/s with a
+192-MAC node and gate, for 7.0 kW.
 
 ### The four kinds of hardware
 
-1. **DRAM modules** — two 64 GB 192-bit LPCAMM2/LPDDR6 modules per node
+1. **DRAM modules** — two 64 GB 192-bit CAMM2/LPDDR6 modules per node
    (384-bit bus, ~512 GB/s node-local). The capacity play: ~24× cheaper per
    byte than HBM.
 2. **MAC ASICs** — `HDL/core/node.v`, one per node. A CU_TYPE-selected engine
    (BF16 fused-FMA expert pass being the validated default; FP16/32/64,
    INT8/INT4/FP4/MXFP4, ternary available) over the same FMA datapath family
-   (`arith_unit.v`). Weight-stationary: expert weights stay resident; only
-   tokens move.
+   (`arith_unit.v`). Weight-stationary: expert weights stay resident in the
+   node's own DRAM and are streamed into the MAC over the `wreq_*` port
+   (`STREAM_WEIGHTS=1`); the *activation* is what travels — the 5,632-byte
+   hidden state out to the expert and the result back.
 3. **Stateless flit repeaters** — `hfr.v`/`flit_gate.v`/`vc_merge.v`/
    `lxy_repeater.v`/`xy_turn.v`/`node_eject.v`. Every gate compares one header
    byte against a pre-loaded 11-bit routing bitmap. One legal route between
@@ -93,6 +99,13 @@ managers on the same die, selected by a strapping pin:
 Both modes move the same ~0.7 MB of weights at setup; they differ only in
 per-token traffic — which is why mode A exists (per-token management traffic
 on the fabric would be a bottleneck on the capacity-critical resource).
+
+The weight store is 128 experts × 2,816 hidden × 2 B = 721 KB, i.e. exactly
+the learned `router.proj` size at the reference gating dimension. The address
+port is sized from that store, not from the hidden-state port: the
+`moe_gating` weight array is `NUM_EXPERTS × HIDDEN_DIM` words, and sizing the
+address from the (narrower) hidden port would leave the upper 7/8 of the
+store unreachable while the read side still indexed all of it.
 
 ### Software
 
@@ -158,11 +171,11 @@ Stop treating memory as a peripheral. Build the computer *out of* memory:
 - Wires with repeaters connect everything in a fixed pattern that never changes at
   runtime. Routing a message anywhere is grade-school coordinate arithmetic, so the
   time any message takes is known before the machine is turned on.
-- Exactly one chip in the whole chassis can run software: a small RISC-V management
-  computer at the root of the wiring tree. It boots the machine, discovers what is
-  plugged in, loads the program, and dispatches work. It also terminates a PCIe Gen5
-  x16 host uplink and an NVMe storage controller in silicon, so it can boot standalone
-  from local flash instead of re-streaming its OS from the host every power cycle.
+- Exactly one chip in the whole chassis owns the control plane: a CPU-less router
+  bridge at the root of the wiring tree, which the host — a Raspberry Pi or any
+  third-party microcontroller — drives over a simple host link. The host boots the
+  machine, discovers what is plugged in, loads the program, and dispatches work; the
+  bridge handles topology discovery, workload dispatch, and the host command stream.
   Everything else is pure transport.
 
 The physical motherboard becomes an immutable dataflow graph, and the compiler's job is
@@ -174,7 +187,7 @@ Thin boards carrying a grid of paired DRAM-module-plus-arithmetic-die "nodes" ar
 stacked vertically. A single shared trunk — the spine — runs up through the stack, and
 each board taps into it through one gateway component. All long-haul traffic goes up or
 down this trunk; all local traffic moves across a board in two dimension-ordered hops.
-At the bottom of the trunk sit the management computer and the host connection. Boards
+At the bottom of the trunk sit the router bridge and the host connection. Boards
 are cooled by a vertical coolant manifold that injects identical-temperature fluid into
 every layer simultaneously, with calibrated flow restrictions so balance is enforced by
 hardware rather than hoped for.
@@ -237,10 +250,13 @@ compute units, and firmware untouched — each variant verified by its own testb
 |--------|-------|
 | Nodes | 512 (8 layers × 8×8 grid) |
 | Attached memory | 64 TB |
-| Aggregate node-local bandwidth | ~262 TB/s (2 × 64 GB 192-bit modules/node, 384-bit) |
-| FP64 throughput | ~197 TFLOPS |
-| Power | ~15 W per node; ~8–10 kW per chassis |
-| Cost | ~$1M per chassis (~$16/GB), vs ~$24M+ of HBM-class hardware for the same bytes |
+| Aggregate node-local bandwidth | ~262 TB/s (2 × 64 GB 192-bit modules/node, 384-bit) — the sum of private DRAM buses, not fabric bandwidth |
+| Spine bandwidth | ~2 TB/s per direction |
+| FP64 throughput | 197 TFLOPS as specified (192-MAC node); 1.024 TFLOPS as instantiated (one MAC) |
+| Power | ~19 W per node; ~9.9 kW per chassis (1 GHz) — ~52% DRAM refresh (two 64 GB modules at 5 W each) |
+| One request alone | ~0.2 tok/s (compute-bound) |
+| Aggregate throughput | 208 tok/s as instantiated; 39,872 tok/s with a 192-MAC node and gate (7.0 kW) |
+| Cost | ~$1M per chassis of DRAM (~$16/GB), vs ~$24M+ of HBM-class hardware for the same bytes; ASIC NRE and the LPDDR6 PHY excluded |
 
 ### Physical product readiness
 
@@ -400,7 +416,7 @@ Verilog-2005 model of the **routing fabric**, **compute units**, and **co-simula
 | `crc16.v` | Byte-wise CRC-16/CCITT-FALSE (init `0xFFFF`, poly `0x1021`) |
 | `doorbell.v` | Node DMA doorbell FSM — fires on byte count + CRC + DEST match, `NODE_ERR` on refusal |
 | `pe_tile_stub.v` | Processing Element (PE) tile — AXI-Stream slave→master elastic pipe (1–2 cycle MAC latency) running a bias-add kernel (`KERNEL_CONST`) with in-silicon CRC-16 validate + recompute (`corrupt_out` doorbell verdict); carries the node's routing bitmap and mask-compares the DEST nibble against DIST (`route_err`) |
-| `node.v` | **Compute node** — one MoE expert pass (gate/up → gelu-tanh·up → down) on a `CU_TYPE`-selectable numeric ASIC (BF16/FP16/FP32/FP64/INT8/INT4/FP4/MXFP4) behind a shared `c = a*b + c` accumulate interface and FSM; converges with the router's fused-FMA datapath. Supersedes the `pe_tile_stub` bias-add placeholder as the node's real MAC |
+| `node.v` | **Compute node** — one MoE expert pass (gate/up → gelu-tanh·up → down) on a `CU_TYPE`-selectable numeric ASIC (BF16/FP16/FP32/FP64/INT8/INT4/FP4/MXFP4) behind a shared `c = a*b + c` accumulate interface and FSM; converges with the router's fused-FMA datapath. Supersedes the `pe_tile_stub` bias-add placeholder as the node's real MAC. `STREAM_WEIGHTS=1` reads every MAC operand from the external `wreq_*` port (the near-memory path, weights from the node's DRAM); `STREAM_WEIGHTS=0` keeps the on-chip register array for small test fixtures. The GELU is one element per cycle, not a full-width combinational blob. |
 | **Compute units** | |
 | `fp16_fma.v` | FP16 Fused Multiply-Add (3-cycle pipeline) |
 | `bf16_fma.v` | BF16 Fused Multiply-Add (3-cycle pipeline) |
@@ -417,7 +433,7 @@ Verilog-2005 model of the **routing fabric**, **compute units**, and **co-simula
 | `kv_offload.v` | KV cache offload engine |
 | `moe_gating.v` | MoE expert gating (top-K selection) |
 | **Memory \& interconnect** | |
-| `lpddr6_camm.v` | Behavioral LPCAMM2/LPDDR6 module (banked array, CAS-latency wait, refresh scheduler); parameterized across DDR4/DDR5 SODIMM timing generations |
+| `lpddr6_camm.v` | Behavioral CAMM2/LPDDR6 module (banked array, CAS-latency wait, refresh scheduler); parameterized across DDR4/DDR5 SODIMM timing generations |
 | `sodimm_ctrl.v` | Banked DDR SODIMM memory controller — per-bank open-row tracker + ACT/PRE/CAS FSM (ST\_WAIT\_RAS → ST\_PRE → ST\_RCD → ST\_CAS), tRAS enforcement, byte-enable masking, refresh storms; same bus contract as `lpddr6_camm` |
 | `pcb_link.v` | PCB trace model — shift-register delay line of ⌈DELAY\_NS/10⌉ cycles, SOP/EOP/data bit-exact; `pcb_triple_link` wraps three for X/Y/spine populations |
 | `optical_link.v` | Optical inter-chassis link — dual-clock async elastic FIFO (gray-coded pointers, 2-FF syncs) + propagation pipe (E/O + fiber at 4.9 ns/m + O/E); SOP/EOP preserved end-to-end; write-side occupancy-threshold flow control; `optical_pair` composes two links into one bidirectional port |
@@ -438,7 +454,8 @@ Verilog-2005 model of the **routing fabric**, **compute units**, and **co-simula
 | `tb_gating_modes.v` | The two gating managers — the same weights and the same hidden state programmed through the embedded node's bus and through the fabric, requiring the same top-K decision |
 | `tb_moe_gating.v` | MoE gating testbench |
 | `tb_node.v` | Compute-node testbench — boots expert weights, streams the hidden vector, dumps gate/up/act/out (`node_reference_test.py` drives it; BF16 + INT8 bit-exact) |
-| `tb_dma_lpddr6.v` | Host→BMC→DMA→LPDDR6 roundtrip with mid-transfer refresh stalls |
+| `tb_node_stream.v` | Near-memory path equivalence — the same node twice, once with the weight registers and once streaming every MAC operand over `wreq_*` from an external memory; every output and intermediate must match |
+| `tb_dma_lpddr6.v` | Host→host bridge→DMA→LPDDR6 roundtrip with mid-transfer refresh stalls |
 | `tb_sodimm_lpddr.v` | Same protocol stack across DDR4/DDR5/LPDDR6 timing generations |
 | `tb_pcb_link.v` | PCB links: passthrough, exact latency, 200-packet stream, triple-link counter |
 | `tb_sodimm_ctrl.v` | Banked DDR controller: cold/hit/conflict latencies in closed form, tRAS wait insertion, BE masking, refresh storm, DDR4 vs DDR5 sweep (`*** SODIMM CTRL TEST PASSED ***`) |
@@ -989,7 +1006,7 @@ Distributed KV cache with per-direction banks:
 - FIFO eviction at 80% capacity threshold
 - Configurable eviction target (`EvictionMode`):
   - `EvictNone` — discard evicted entries (default, lossy)
-  - `EvictDmaBmc` — DMA evicted entries to host BMC over spine (~500ns RTT)
+  - `EvictDmaBmc` — DMA evicted entries to the host over the host bridge (~500ns RTT)
   - `EvictNvme` — write evicted entries to NVMe via PCIe (persistent, high BW)
 - Circular NVMe overflow region with configurable LBA range
 - `EvictionStats` tracking: discard/DMA/NVMe write counts, bytes, errors
@@ -1205,7 +1222,7 @@ node source builds as different products:
 | `boards/node_int8.json` | 4 / 8 | INT8 MAC, INT32 accumulate |
 | `boards/node_ternary.json` | 8 / 8 | BitNet b1.58 ternary {-1,0,+1} x INT8, INT32 accumulate |
 | `boards/node_fp4.json`  | 6 / 8 | FP4 (E2M1) MAC, INT32 accumulate |
-| `boards/node_dual_mem.json` | 0 / 16 | Reference node: BF16 expert + dual-module memory (`node_mem.v`, CHANNELS=2 = 2 x 64 GB 192-bit LPCAMM2, 384-bit) |
+| `boards/node_dual_mem.json` | 0 / 16 | Reference node: BF16 expert + dual-module memory (`node_mem.v`, CHANNELS=2 = 2 x 64 GB 192-bit CAMM2, 384-bit) |
 
 Values 1/3/5/7 select fp16/fp64/int4/`fp4`+MXFP4-block-scale respectively.
 Each board instantiates `rst_sync` + `clk_gate` + `node` and builds, lints,
@@ -1266,14 +1283,14 @@ MoE gating ASIC with DRAM options:
 
 | Option | Package | Notes |
 |--------|---------|-------|
-| LPCAMM2 socket | 644-pin, 0.5mm pitch | Field-replaceable, up to 64 GB |
+| CAMM2 socket | 644-pin, 0.5mm pitch | Field-replaceable, up to 64 GB |
 | Soldered LPDDR5 | 200-ball, 0.65mm pitch | Compact, lower cost |
 
 Open `pcb/gating_asic/gating_asic.lpp` in LibrePCB.
 
 ##### Compute node board (manual)
 
-MAC ASIC (LGA-830) + **two** LPCAMM2 sockets (64 GB 192-bit modules, 384-bit
+MAC ASIC (LGA-830) + **two** CAMM2 sockets (64 GB 192-bit modules, 384-bit
 dual-module bus). Open `pcb/pnm_node/pnm_node.lpp`.
 The RTL node (`HDL/core/node.v`) is `CU_TYPE`-selectable (BF16/FP16/FP32/FP64/
 INT8/INT4/FP4/MXFP4) — see the node compute variants above. The dual-module
@@ -1403,27 +1420,31 @@ pnmhost benchmark -output results/bench
 The benchmark report appends a `DRAM latency / bandwidth estimate` table:
 for each memory class (LPDDR6 reference, LPDDR5X, LPDDR5, DDR5 baseline,
 HBM3E, GDDR6) it derives a bandwidth-bound token rate (chassis aggregate
-bandwidth after refresh / bytes-per-token) and a strict serial read-latency
-floor (1/(30 layers x read latency)), then reports the headroom against the
-honest alpha=7/8 fabric anchor (~1.1M tok/s) and the measured reference-chassis
-sweep point. Every figure in that table is a characterized model input
+bandwidth after refresh / bytes-per-token, where a token is 540 activation
+flits of 5,632 bytes) and a strict serial read-latency floor (1/(30 layers x
+read latency)), then reports the binding ceiling — the minimum of memory, the
+spine at alpha=7/8, and the shipped one-FMA compute rate — and the headroom
+against it. On this datapath the compute term binds for every memory class.
+Every figure in that table is a characterized model input
 (published-typical class values / repo RTL profiles), not a measurement; the
 JSON export carries it under `dram_estimate`.
 
 Two further model tables are appended, both labeled projections:
 
 - **`Node-network energy estimate`** (`energy_estimate`): per chassis shape, the
-  repeater/SerDes dynamic power `270 dispatches/token x mean NoB hops x per-hop
-  repeater+SerDes energy` (hops = `E|layer diff| + E|dx| + E|dy|`, dimension-order
-  spine + X/Y), the node rail power (`nodes x (idle 1.15 W + MAC 8.7 W + DRAM
-  3.0 W)`, from `power_rails.v`), chassis infrastructure, and the wall power
-  (raw/0.92 PSU). The flit-repeater network is a small share of a 512-node
-  chassis (well under 1%).
+  repeater/SerDes dynamic power `540 activation flits/token x mean NoB hops x
+  (LINK_PJ x link cycles + SerDes)` (hops = `E|layer diff| + E|dx| + E|dy|`,
+  dimension-order spine + X/Y), the node rail power from the physical energy
+  model (`optimize.go`, machine-checked by `optimize_test.go`: 10 W DRAM
+  refresh for the two 64 GB modules, up to 8.6 W for a fully busy 192-MAC
+  FP64 array, ~0.7 W leakage and fabric), chassis infrastructure, and the wall
+  power (raw/0.92 PSU). The flit-repeater network is a small share at the
+  achievable (compute-bound) rate; the DRAM refresh is ~52% of the chassis.
 - **`Per-node multi-channel memory`** (`memory_channels`): the `node_mem.v`
   interleave scaling — each node's memory split into C word-interleaved
   channels multiplies node bandwidth by C (per-channel rate unchanged) and
   widens the `node.v` `MEM_CHAN` ingest to `C x element width` bytes/clock. The
-  reference node is two 64 GB 192-bit LPCAMM2 modules (128 GB, 384-bit, 32
+  reference node is two 64 GB 192-bit CAMM2 modules (128 GB, 384-bit, 32
   twelve-bit sub-channels, ~512 GB/s); the sweep runs the per-module and
   two/four-module points and flags the two-module reference row. The RTL is
   validated bit-exact by `HDL/core/node_mem_reference_test.py`
@@ -1852,8 +1873,8 @@ go run ./cmd/pnmc workload nbody -l 4 -x 2 -y 2 -frag 8 -run     # O(N^2) satura
 # Individual modules
 verilator --lint-only <module>.v
 
-# Full orchestrator_sbc
-verilator --lint-only -Wno-MULTITOP orchestrator_sbc.v rv32_core.v uart.v clint.v pcie_phy.v nvme_ctrl.v
+# Full host bridge
+verilator --lint-only -Wno-MULTITOP pnm_host_top.v pnm_host_bridge.v pi_bridge.v pnm_arb.v
 
 # Full fabric
 verilator --lint-only -Wno-MULTITOP hfr.v flit_gate.v vc_merge.v lxy_repeater.v xy_turn.v node_eject.v
@@ -1863,14 +1884,10 @@ verilator --lint-only -Wno-MULTITOP hfr.v flit_gate.v vc_merge.v lxy_repeater.v 
 
 | Module | Approx. gates | Notes |
 |--------|--------------|-------|
-| `rv32_core.v` | ~3K | 5-stage FSM, no caches |
-| `uart.v` | ~200 | 16550-compatible |
-| `clint.v` | ~150 | mtime + msip |
-| `bmc_orchestrator_top.v` | ~8K | Full BMC SoC |
-| `orchestrator_sbc.v` | ~15K | SBC + SRAM + PCIe + NVMe |
-| `orchestrator_sbc_moe.v` | ~12K | SBC + MoE gating + BF16 |
-| `pcie_phy.v` | ~4K | Gen5 x16 LTSSM + DMA |
-| `nvme_ctrl.v` | ~3K | NVMe command FSM + DMA |
+| `pnm_host_bridge.v` | ~3K | CPU-less router bridge |
+| `pi_bridge.v` | ~2K | SPI slave + host frame |
+| `pnm_arb.v` | ~1K | Host-bus arbiter |
+| `pnm_host_top.v` | ~2K | Bridge + SPI + arbiter top |
 | `bf16_fma.v` | ~1K | 3-cycle FMA pipeline |
 | `moe_gating.v` | ~2K | Top-k sorter |
 | `doorbell.v` | ~500 | 3-condition fire + CRC |
@@ -1883,10 +1900,10 @@ verilator --lint-only -Wno-MULTITOP hfr.v flit_gate.v vc_merge.v lxy_repeater.v 
 | Testbench | Sim time | Notes |
 |-----------|----------|-------|
 | `tb_fabric` | ~500 us | 500 flits, 6 scenarios |
-| `tb_orchestrator_sbc` | ~945 us | SRAM + DRAM + PCIe + NVMe |
-| `tb_bmc_orchestrator` | ~50 ms | Full BMC boot sequence |
-| `tb_pcie_phy` | ~19 ms | 12-test suite |
-| `tb_nvme_ctrl` | ~10 ms | 8-block read/write |
+| `tb_pnm_host_bridge` | — | Host-driven flit injection + result path |
+| `tb_host_bmc` | — | SPI -> host bus -> spine, end to end |
+| `tb_host_path_e2e` | — | SPI adapter + arbiter + bridge composed |
+| `tb_pi_bridge` | — | SPI frame + register read-back |
 | `tb_lpddr5_phy` | ~3.5 ms | Write/read + telemetry |
 | `tb_lpddr5x_phy` | ~3.5 ms | Write/read + telemetry |
 | `tb_lpddr6_phy` | ~3.3 ms | Write/read + telemetry |
@@ -2252,19 +2269,24 @@ All four projects open cleanly in LibrePCB (`librepcb-cli open-project`).
 #### pnm_node — Compute node board
 
 The core compute element. One DUV MAC ASIC socket (LGA-830, ~830 pins) paired
-with **two** LPCAMM2/LPDDR6 sockets (644 pins each), connected via
+with **two** CAMM2/LPDDR6 sockets (644 pins each), connected via
 point-to-point fabric links through a mezzanine connector to the interconnect
 board above.
 
-Each LPCAMM2 socket holds a 64 GB 192-bit LPDDR6 module; the pair gives the
+Each CAMM2 socket holds a 64 GB 192-bit LPDDR6 module; the pair gives the
 node 128 GB across a **384-bit dual-module** memory bus (~512 GB/s), which is
 the reference packaging. Total chassis capacity is unchanged at 64 TB (512
 nodes x 128 GB) — the module count, not the capacity, is what doubles the
 node-local bandwidth (Sections 2.4/2.16 of the paper). Both sockets escape to
 the same ASIC, whose memory controller drives both 192-bit PHYs.
 
-Per-node power: ~15 W total (9 W MAC, 5 W DRAM, 1 W fabric) on three rails
-(core 0.8 V, I/O 1.2 V, LPDDR6 PHY 1.1 V).
+Per-node power: ~19 W total (up to 8.6 W 192-MAC FP64 array, ~10 W DRAM
+refresh for the two 64 GB modules at 5 W each, ~0.7 W leakage and fabric) on
+three rails (core 0.8 V, I/O 1.2 V, LPDDR6 PHY 1.1 V). The DRAM refresh term
+is ~52% of the chassis budget and is proportional to capacity, not to load: it
+is the machine's irreducible floor. See §3.4.1 of the paper for the breakdown and the
+optimization levers (`sim/internal/pnm/optimize.go`, swept by
+`pnmhost benchmark`).
 
 **4-layer stackup**: top copper → inner1 (GND) → inner2 (power) → bottom copper.
 
@@ -2324,7 +2346,7 @@ overlap, populate one):
 
 | Option | Package | Capacity | Bandwidth | Notes |
 |--------|---------|----------|-----------|-------|
-| **LPCAMM2** (default) | 644-ball CAMM2 | 16GB+ | 256 GB/s | Same single-module LPCAMM2 BOM as one pnm_node socket |
+| **CAMM2** (default) | 644-ball CAMM2 | 16GB+ | 256 GB/s | Same single-module CAMM2 BOM as one pnm_node socket |
 | **Soldered LPDDR5** | BGA-200 | 4-8GB | 50 GB/s | Lower cost, no socket |
 
 The gating ASIC runs the moe_gating top-K unit (hidden × router_weights
@@ -2369,9 +2391,9 @@ with mezzanine connectors on both sides of the cutout.
 
 The spine cable is a shielded cable harness with Samtec SEARAY 12G pass-through
 connectors (60-pin, 1.27mm pitch). Each SEARAY tap carries one byte-wide fabric
-lane (8 data + valid/sop/eop/ready + 2 VC bits and power); the paper's
+link (8 data + valid/sop/eop/ready + 2 VC bits and power); the paper's
 ≈2 TB/s spine aggregate (Section 2.1) is provisioned as 128 parallel
-16 GB/s lanes spanning the whole chassis, not as a single connector pair. Each
+16 GB/s links spanning the whole chassis, not as a single connector pair. Each
 board taps into the spine via the LXY repeater's `spin_in`/`spin_out` port pair
 — one upstream connector, one downstream. Traffic not destined for this layer
 passes straight through. The SEARAY pass-through design allows boards to be
@@ -2386,9 +2408,9 @@ connectors flanking the cutout on both sides.
 ```
 pcb/
 ├── README.md                  this file
-├── pnm_node/                  compute-node board (MAC ASIC + LPCAMM2 socket)
+├── pnm_node/                  compute-node board (MAC ASIC + CAMM2 socket)
 │   ├── pnm_node.lpp           LibrePCB project
-│   ├── library/               MAC ASIC (LGA-830), LPCAMM2 (644-ball)
+│   ├── library/               MAC ASIC (LGA-830), CAMM2 (644-ball)
 │   ├── schematics/            schematic sheets
 │   └── boards/                4-layer board layout
 ├── processor/                 host bridge board (was orchestrator_sbc)
@@ -2418,13 +2440,13 @@ names as they appear in `library/dev/`):
 | Project | Device | Package | Description |
 |---------|--------|---------|-------------|
 | `pnm_node` | PNM-MAC-ASIC | `LGA-830 MAC ASIC` | DUV MAC compute ASIC socket, ~830 pins |
-| `pnm_node` | PNM-LPCAMM2 | `LPCAMM2-644` | LPCAMM2/LPDDR6 CAMM2 socket, 644-ball; 2 per node (64 GB 192-bit modules, 384-bit dual-module bus) |
-| `processor` | PNM-SOC | `Router SoC BGA-400` | Custom RISC-V SoC, 17x17 mm BGA-400 |
+| `pnm_node` | PNM-CAMM2 | `CAMM2-644` | CAMM2/LPDDR6 CAMM2 socket, 644-ball; 2 per node (64 GB 192-bit modules, 384-bit dual-module bus) |
+| `processor` | PNM-SOC | `Router SoC BGA-400` | CPU-less PNM router bridge, 17x17 mm BGA-400 |
 | `processor` | PNM-PCIE | `PCIe x16 Edge` | PCIe Gen5 x16 edge connector |
 | `processor` | PNM-NVME | `M.2 M-Key` | M.2 Key-M NVMe module slot |
 | `processor` | PNM-PI-BRIDGE | `PinHeader_2x6` | SPI slave header for Pi CM0-CM4 |
 | `processor` | PNM-MCU-HEADER | `PinHeader_2x10` | UART+GPIO header for ESP32/Pico/Arduino |
-| `processor` | PNM-SPDT-JUMPER | `SOT-23_SolderJumper` | Processor-select solder jumper |
+| `processor` | PNM-SPDT-JUMPER | `SOT-23_SolderJumper` | Host-select solder jumper |
 | `gating_asic` | PNM-GATE-ASIC | `QFN-48 Gating ASIC` | MoE gating ASIC (moe_gating top-K unit) |
 | `gating_asic` | PNM-MGMT-NODE-HDR | `PinHeader_2x10` | Mezzanine for the embedded management node (MCU / CM4) that manages the gating ASIC and the memory behind it |
 | `gating_asic` | — (packages only) | `LPCAMM2_Socket`, `LPDDR5_BGA_Soldered` | DRAM option footprints (no device entry yet) |
@@ -2469,8 +2491,8 @@ go run ./cmd/pnm -l 16 -x 8 -y 8      # large: 1024 nodes
 The spine is a shielded cable harness that passes through the center cutout
 of each interconnect board. Each board taps into the spine via two Samtec
 SEARAY 12G connectors (60-pin, 1.27mm pitch; each tap carries one byte-wide
-fabric lane — the ≈2 TB/s aggregate spine of the paper's Section 2.1
-spans 128 parallel such lanes chassis-wide):
+fabric link — the ≈2 TB/s aggregate spine of the paper's Section 2.1
+spans 128 parallel such links chassis-wide):
 
 - **Upstream** (toward processor): carries `spin_in_data/valid/sop/eop/ready/vc`
 - **Downstream** (toward bottom): carries `spin_out_data/valid/sop/eop/ready/vc`
@@ -2615,7 +2637,7 @@ different products:
 | `boards/node_int8.json` | 4 / 8 | INT8 MAC, INT32 accumulate |
 | `boards/node_ternary.json` | 8 / 8 | BitNet b1.58 ternary {-1,0,+1} x INT8 MAC |
 | `boards/node_fp4.json`  | 6 / 8 | FP4 (E2M1) MAC, INT32 accumulate |
-| `boards/node_dual_mem.json` | 0 / 16 | Reference node: BF16 expert + dual-module memory (`node_mem.v`, CHANNELS=2 = 2 x 64 GB 192-bit LPCAMM2, 384-bit, ~512 GB/s) |
+| `boards/node_dual_mem.json` | 0 / 16 | Reference node: BF16 expert + dual-module memory (`node_mem.v`, CHANNELS=2 = 2 x 64 GB 192-bit CAMM2, 384-bit, ~512 GB/s) |
 
 Each instantiates `rst_sync` + `clk_gate` + `node` and builds/lints/sims
 clean. The BF16 (`CU_TYPE 0`) and INT8 (`CU_TYPE 4`) expert passes are

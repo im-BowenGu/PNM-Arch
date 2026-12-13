@@ -2,13 +2,13 @@
 
 module gating_asic #(
     parameter NUM_EXPERTS   = 128,
-    parameter HIDDEN_DIM    = 64,
+    parameter HIDDEN_DIM    = 2816,
     parameter TOP_K         = 8,
-    parameter ADDR_BITS     = 10,
+    parameter ADDR_BITS     = 19,
     parameter ARRAY_SIZE    = 16,
     parameter PIPE_DEPTH    = 3,
     parameter WEIGHT_DEPTH  = 1024,
-    parameter HIDDEN_DEPTH  = 256
+    parameter HIDDEN_DEPTH  = 2816
 )(
     input  wire        clk,
     input  wire        rst_n,
@@ -148,7 +148,9 @@ module gating_asic #(
     // ---------------------------------------------------------------
     // Weight SRAM write port (bus -> moe_gating weight_load interface).
     // Addresses are assembled from two 16-bit bus writes into a 32-bit
-    // word; moe_gating only sees ADDR_BITS of it.
+    // word. The weight store is NUM_EXPERTS*HIDDEN_DIM words, so the
+    // address handed to moe_gating must be wide enough for the whole
+    // store -- the auto-increment below already wraps at that bound.
     // ---------------------------------------------------------------
     reg  [15:0]          wght_waddr_lo;
     reg  [15:0]          wght_waddr_hi;
@@ -167,6 +169,10 @@ module gating_asic #(
 
     wire [31:0] wght_waddr = {wght_waddr_hi, wght_waddr_lo};
     wire [31:0] hidden_waddr = {hidden_waddr_hi, hidden_waddr_lo};
+
+    // Address width of the weight port: the full store, never less.
+    localparam integer WEIGHT_ADDR_BITS = ((NUM_EXPERTS*HIDDEN_DIM) > (1 << ADDR_BITS))
+                                          ? $clog2(NUM_EXPERTS*HIDDEN_DIM) : ADDR_BITS;
 
     // ---------------------------------------------------------------
     // Hidden state SRAM (orchestrator-written, read by gating unit)
@@ -477,7 +483,7 @@ module gating_asic #(
         .hidden_data      (hidden_rdata),
         .hidden_valid     (hidden_valid),
         .weight_load      (wght_we),
-        .weight_addr      (wght_waddr[ADDR_BITS-1:0]),
+        .weight_addr      (wght_waddr[WEIGHT_ADDR_BITS-1:0]),
         .weight_data      (wght_wdata),
         .current_layer    (current_layer),
         .moe_layer_in     (current_layer),
