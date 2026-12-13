@@ -534,6 +534,12 @@ def fast_checks() -> list:
             description="Geometric sparse routing, 2x2/4x4/8x4 (8x4 exhaustive).",
         ),
         check(
+            "fabric-geometric-pipe-demo", "simulation", "simulation",
+            ["bash", "fpga_fabric_geometric_pipe_demo.sh"],
+            parser=parse_pass_lines,
+            description="Geometric routing + routing pipeline, 2x2/4x4/8x4 (8x4 exhaustive).",
+        ),
+        check(
             "fabric-regfb-demo", "simulation", "simulation",
             ["bash", "fpga_fabric_regfb_demo.sh"],
             parser=parse_pass_lines,

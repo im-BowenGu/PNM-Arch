@@ -36,6 +36,9 @@ SPEC4_REGFB_FSM_PATH = HERE / "specs" / "fsm3_4x4_regfb.json"
 SPEC_GEO_2X2_PATH = HERE / "specs" / "adder_2x2_geometric.json"
 SPEC_GEO_4X4_PATH = HERE / "specs" / "adder4_4x4_geometric.json"
 SPEC_GEO_8X4_PATH = HERE / "specs" / "adder8_8x4_geometric.json"
+SPEC_GEO_PIPE_2X2_PATH = HERE / "specs" / "adder_2x2_geometric_pipe.json"
+SPEC_GEO_PIPE_4X4_PATH = HERE / "specs" / "adder4_4x4_geometric_pipe.json"
+SPEC_GEO_PIPE_8X4_PATH = HERE / "specs" / "adder8_8x4_geometric_pipe.json"
 
 
 def load_spec() -> dict:
@@ -108,6 +111,18 @@ def load_spec_geo_4x4() -> dict:
 
 def load_spec_geo_8x4() -> dict:
     return json.loads(SPEC_GEO_8X4_PATH.read_text())
+
+
+def load_spec_geo_pipe_2x2() -> dict:
+    return json.loads(SPEC_GEO_PIPE_2X2_PATH.read_text())
+
+
+def load_spec_geo_pipe_4x4() -> dict:
+    return json.loads(SPEC_GEO_PIPE_4X4_PATH.read_text())
+
+
+def load_spec_geo_pipe_8x4() -> dict:
+    return json.loads(SPEC_GEO_PIPE_8X4_PATH.read_text())
 
 
 def combinational_eval(plan: dict, ext_values: dict[str, int]) -> dict[str, int]:
@@ -947,6 +962,95 @@ class SparsePipelineTests(unittest.TestCase):
                 "per-output: s0=1, s1=2, s2=3, s3=4, s4=5, s5=6, s6=7, s7=8, cout=8",
                 map_text,
             )
+
+
+class GeometricPipelineTests(unittest.TestCase):
+    """Combined GEOMETRIC=1 + PIPELINE=1 (Manhattan window + route registers)."""
+
+    CASES = (
+        (SPEC_GEO_2X2_PATH, SPEC_GEO_PIPE_2X2_PATH, 2, [1, 2, 2]),
+        (SPEC_GEO_4X4_PATH, SPEC_GEO_PIPE_4X4_PATH, 4, [1, 2, 3, 4, 4]),
+        (
+            SPEC_GEO_8X4_PATH,
+            SPEC_GEO_PIPE_8X4_PATH,
+            8,
+            [1, 2, 3, 4, 5, 6, 7, 8, 8],
+        ),
+    )
+
+    def test_combined_specs_keep_the_geometric_image_and_add_route_latency(self):
+        for base_path, combo_path, latency, out_lat in self.CASES:
+            with self.subTest(name=combo_path.stem):
+                base = g.build_config(json.loads(base_path.read_text()))
+                combo = g.build_config(json.loads(combo_path.read_text()))
+                self.assertTrue(combo["sparse"])
+                self.assertTrue(combo["geometric"])
+                self.assertTrue(combo["pipeline"])
+                self.assertEqual(combo["routing"], "geometric")
+                self.assertEqual(combo["window"], 2)
+                # The routing registers are elaboration, not configuration bits.
+                self.assertEqual(combo["config"], base["config"])
+                self.assertEqual(
+                    g.format_bitstream(combo), g.format_bitstream(base)
+                )
+                self.assertEqual(combo["layout"]["config_w"], base["layout"]["config_w"])
+                # The cfg[16] tile pipeline stays unused; the route latency is
+                # one edge per tile hop plus the carry-chain depth.
+                self.assertEqual(combo["latency"], 0)
+                self.assertEqual(combo["registered_tiles"], [])
+                self.assertEqual(combo["pipe_latency"], latency)
+                self.assertEqual(combo["pipe_output_latency"], out_lat)
+
+    def test_combined_flags_match_the_combined_specs(self):
+        for base_path, combo_path, latency, out_lat in self.CASES:
+            with self.subTest(name=combo_path.stem):
+                from_flags = g.build_config(
+                    json.loads(base_path.read_text()),
+                    sparse=True,
+                    geometric=True,
+                    pipeline=True,
+                    window=2,
+                )
+                from_spec = g.build_config(json.loads(combo_path.read_text()))
+                self.assertEqual(from_flags["config"], from_spec["config"])
+                self.assertEqual(from_flags["pipe_latency"], latency)
+                self.assertEqual(from_spec["pipe_latency"], latency)
+                self.assertEqual(from_flags["pipe_output_latency"], out_lat)
+                self.assertEqual(from_spec["pipe_output_latency"], out_lat)
+
+    def test_combined_header_and_map_report_both_modes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for base_path, combo_path, latency, _ in self.CASES:
+                with self.subTest(name=combo_path.stem):
+                    plan = g.build_config(json.loads(combo_path.read_text()))
+                    paths = g.write_outputs(plan, Path(tmp), str(combo_path))
+                    header = paths["vh"].read_text()
+                    self.assertIn(
+                        "localparam integer FABRIC_ROUTING_SPARSE = 1;", header
+                    )
+                    self.assertIn("localparam integer FABRIC_GEOMETRIC = 1;", header)
+                    self.assertIn(
+                        "localparam integer FABRIC_PIPELINE_ROUTING = 1;", header
+                    )
+                    self.assertIn(
+                        f"localparam integer FABRIC_IMG_PIPE_LATENCY = {latency};",
+                        header,
+                    )
+                    self.assertIn(
+                        "localparam integer FABRIC_GEO_MAX_TAPS =", header
+                    )
+                    self.assertIn("routing:    geometric", paths["map"].read_text())
+
+    def test_pipeline_flag_on_geometric_spec_matches_combined(self):
+        for base_path, combo_path, latency, out_lat in self.CASES:
+            with self.subTest(name=combo_path.stem):
+                geo_spec = json.loads(base_path.read_text())
+                from_flag = g.build_config(geo_spec, pipeline=True)
+                from_spec = g.build_config(json.loads(combo_path.read_text()))
+                self.assertEqual(from_flag["config"], from_spec["config"])
+                self.assertEqual(from_flag["pipe_latency"], latency)
+                self.assertEqual(from_flag["pipe_output_latency"], out_lat)
+                self.assertEqual(from_flag["layout"]["config_w"], from_spec["layout"]["config_w"])
 
 
 class Adder8ScaleTests(unittest.TestCase):

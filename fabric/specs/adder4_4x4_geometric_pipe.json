@@ -1,0 +1,213 @@
+{
+  "name": "adder4_4x4_geometric_pipe",
+  "description": "4-bit ripple-carry adder on a 4x4 LUT4+FF fabric with geometric sparse/local input routing (Manhattan radius 2 on the snake-mapped grid) and the routing pipeline (PIPELINE=1; latency 4).",
+  "rows": 4,
+  "cols": 4,
+  "inputs": [
+    "a0",
+    "b0",
+    "a1",
+    "b1",
+    "a2",
+    "b2",
+    "a3",
+    "b3",
+    "cin"
+  ],
+  "outputs": [
+    "s0",
+    "s1",
+    "s2",
+    "s3",
+    "cout"
+  ],
+  "tiles": [
+    {
+      "name": "t0_s0",
+      "inputs": [
+        "a0",
+        "b0",
+        "cin",
+        "zero"
+      ],
+      "lut": "0x9696",
+      "ff": 0
+    },
+    {
+      "name": "t1_c1",
+      "inputs": [
+        "a0",
+        "b0",
+        "cin",
+        "zero"
+      ],
+      "lut": "0xE8E8",
+      "ff": 0
+    },
+    {
+      "name": "t2_s1",
+      "inputs": [
+        "a1",
+        "b1",
+        "t1_c1",
+        "zero"
+      ],
+      "lut": "0x9696",
+      "ff": 0
+    },
+    {
+      "name": "t3_c2",
+      "inputs": [
+        "a1",
+        "b1",
+        "t1_c1",
+        "zero"
+      ],
+      "lut": "0xE8E8",
+      "ff": 0
+    },
+    {
+      "name": "t4_s2",
+      "inputs": [
+        "a2",
+        "b2",
+        "t3_c2",
+        "zero"
+      ],
+      "lut": "0x9696",
+      "ff": 0
+    },
+    {
+      "name": "t5_c3",
+      "inputs": [
+        "a2",
+        "b2",
+        "t3_c2",
+        "zero"
+      ],
+      "lut": "0xE8E8",
+      "ff": 0
+    },
+    {
+      "name": "t6_s3",
+      "inputs": [
+        "a3",
+        "b3",
+        "t5_c3",
+        "zero"
+      ],
+      "lut": "0x9696",
+      "ff": 0
+    },
+    {
+      "name": "t7_cout",
+      "inputs": [
+        "a3",
+        "b3",
+        "t5_c3",
+        "zero"
+      ],
+      "lut": "0xE8E8",
+      "ff": 0
+    },
+    {
+      "name": "t8_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t9_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t10_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t11_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t12_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t13_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t14_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    },
+    {
+      "name": "t15_spare",
+      "inputs": [
+        "zero",
+        "zero",
+        "zero",
+        "zero"
+      ],
+      "lut": "0x0000",
+      "ff": 0
+    }
+  ],
+  "output_select": [
+    "t0_s0",
+    "t2_s1",
+    "t4_s2",
+    "t6_s3",
+    "t7_cout"
+  ],
+  "routing": "sparse",
+  "window": 2,
+  "geometric": true,
+  "pipeline": true
+}

@@ -338,7 +338,7 @@ toolchain.
 **Status (P5 evidence tooling in this checkout):**
 - `make verify` (alias `make report`) runs
   `scripts/verifabric_report.py --fast`: the structural self-check, both
-  generator unit-test suites (12 + 108 cases), `bash tile_profiles_demo.sh`
+  generator unit-test suites (12 + 112 cases), `bash tile_profiles_demo.sh`
   (the same eight OpenTile profile configurations as
   `cd sim && go run ./cmd/pnmt hdl-profiles`), and the fast fabric/tile demos.
   The profile demo is a standalone shell flow so the matrix does not need the
@@ -531,7 +531,7 @@ concrete without conflating it with the OpenTile compute overlay.
   tile output in the routing pool, so no combinational tile-output-to-tile-input
   bypass exists. The route bench passes 2x2 32/32 (224 checks, max-latency 2,
   58 pre-latency proofs) and 4x4 512/512 (8192 checks, max-latency 4, 1446
-  pre-latency proofs). The generator suite is 108/108 tests.
+  pre-latency proofs). The generator suite is 112/112 tests.
 - Sparse/local routing (`SPARSE=1`, `WINDOW=4`) maps both checked-in adder
   specs and passes the same exhaustive checks: 2x2 32/32 (96 checks, 144-bit
   image) and 4x4 512/512 (2560 checks, 553-bit image, down from 617). The local
@@ -565,6 +565,12 @@ concrete without conflating it with the OpenTile compute overlay.
   1446 proofs), and 8x4 131072/131072 (6,029,312 checks, max-latency 8, 430750
   proofs) at the per-output route latency `s0=1..s7=8, cout=8`. A combinational
   bypass around the routing registers would fail the pre-latency requirement.
+- Geometric local routing composes with the routing pipeline: `GEOMETRIC=1` +
+  `PIPELINE=1` keeps the geometric packed image byte-for-byte and adds one
+  routing register per tile output. The bench passes 2x2 32/32 (224 checks,
+  max-latency 2, 58 proofs), 4x4 512/512 (8192 checks, max-latency 4, 1446
+  proofs), and 8x4 131072/131072 (6,029,312 checks, max-latency 8, 430750
+  proofs) at the same per-output depths.
 - Registered-feedback mode maps two sequential designs onto the 4x4 fabric and
   passes cycle-accurate self-checks: the 4-bit counter (612-bit image) runs 20
   updates including the wrap through zero, and the 2-bit mod-3 FSM (602-bit
@@ -630,6 +636,15 @@ concrete without conflating it with the OpenTile compute overlay.
   - 8x4 geometric serial runtime (`SPARSE=1`, `GEOMETRIC=1`, `W=2`): 3807
     `SB_LUT4`, 2508 DFF, 0 CARRY, 0 BRAM (6348 cells incl. 33 `$scopeinfo`),
     versus 3604/2508/6145 for linear sparse.
+  - 2x2 geometric+pipeline serial runtime (`GEOMETRIC=1`, `PIPELINE=1`): 217
+    `SB_LUT4`, 296 DFF, 0 CARRY, 0 BRAM (518 cells incl. 5 `$scopeinfo`), +4 DFF
+    over the geometric row;
+  - 4x4 geometric+pipeline serial runtime (`GEOMETRIC=1`, `PIPELINE=1`): 1267
+    `SB_LUT4`, 1266 DFF, 0 CARRY, 0 BRAM (2550 cells incl. 17 `$scopeinfo`),
+    +16 DFF;
+  - 8x4 geometric+pipeline serial runtime (`GEOMETRIC=1`, `PIPELINE=1`): 3807
+    `SB_LUT4`, 2540 DFF, 0 CARRY, 0 BRAM (6380 cells incl. 33 `$scopeinfo`),
+    +32 DFF.
   - configured regfb 4x4 counter (`STATIC_CONFIG=1`, `REG_FEEDBACK=1`): 6
     `SB_LUT4`, 4 DFF, 0 CARRY, 0 BRAM (27 cells incl. 17 `$scopeinfo`);
   - configured regfb 4x4 mod-3 FSM (`STATIC_CONFIG=1`, `REG_FEEDBACK=1`): 2
@@ -692,6 +707,16 @@ concrete without conflating it with the OpenTile compute overlay.
   linear sparse (511/2299/6114 LC at 27.44/6.36/3.12 MHz in the same run), the
   geometric rule is cell-for-cell equal on 2x2, +220 LC on 4x4, and +203 LC on
   8x4, with Fmax within nextpnr's placement spread. No speedup is claimed.
+- Routed geometric+pipeline serial wrappers (`GEOMETRIC=1`, `PIPELINE=1`, same
+  geometric image): 2x2 at 511/7680 LC (6%), 13/206 `SB_IO`, 4/8 `SB_GB`,
+  **96.14 MHz**, no loops; 4x4 at **2519/7680 LC (32%)**, 19/206 `SB_IO`, 4/8
+  `SB_GB`, **76.27 MHz**, no loops; 8x4 at **6317/7680 LC (82%)**, 31/206
+  `SB_IO`, 4/8 `SB_GB`, **73.02 MHz**, no loops, 135100-byte packed `.bin`.
+  These keep the geometric LC/IO/GB footprint and add one routing register per
+  tile output, at adder latency 2/4/8. Compared with geometric combinational
+  (27.70/6.39/3.16 MHz), the routing pipeline raises the routed estimate to
+  96.14/76.27/73.02 MHz; the 4x4/8x4 figures are below the linear sparse+
+  pipeline rows (84.13/81.99 MHz), and nextpnr placement spread applies.
 - Routed registered-feedback rows (nextpnr, no combinational loops): the folded
   counter is 12/7680 LC, 23/206 `SB_IO`, 1/8 `SB_GB`, **217.11 MHz**; the folded
   mod-3 FSM is 6/7680 LC, 21/206 `SB_IO`, 1/8 `SB_GB`, **379.94 MHz**. These are
@@ -757,6 +782,12 @@ concrete without conflating it with the OpenTile compute overlay.
   self-checks at those latencies. The 8x4 combined design still fits HX8K at
   6113/7680 LC (79%) with no loops. This is a nextpnr routed estimate, not a
   board or throughput claim.
+- The combined geometric+pipeline mode (`GEOMETRIC=1`, `PIPELINE=1`): same
+  geometric packed image and same LC/IO/GB footprint, +4/+16/+32 routing DFF,
+  route latency 2/4/8, and exhaustive self-checks 32/32, 512/512, 131072/131072
+  at those latencies. The routed estimate is 96.14/76.27/73.02 MHz on
+  2x2/4x4/8x4, all fitting HX8K with no loops. This is a nextpnr routed
+  estimate, not a board or throughput claim.
 - Registered-feedback sequential mode (`REG_FEEDBACK=1`): a dense-pool
   routing tap per tile output that permits cyclic tile graphs while keeping the
   combinational route acyclic, with a 4-bit counter (612-bit image, 20 checked
@@ -792,8 +823,11 @@ global routing, or per-tile I/O. The linear-sparse 4x4 area reduction comes with
 no measured Fmax gain (6.32 versus 6.36 MHz), and the geometric rule is not a
 speedup: it matches linear-sparse area on 2x2, adds 220 LC on 4x4 (617 versus
 553 config bits), and adds 203 LC on 8x4, with routed Fmax inside nextpnr's
-placement spread. Geometric pipeline (`GEOMETRIC=1` + `PIPELINE=1`) variants were
-not added or measured. The 8-bit
+placement spread. The geometric window also composes with the routing pipeline
+(`GEOMETRIC=1` + `PIPELINE=1`): it keeps the geometric image byte-for-byte, adds
+one routing register per tile output (+4/+16/+32 DFF), and routes at
+96.14/76.27/73.02 MHz on 2x2/4x4/8x4 at adder latency 2/4/8, all fitting HX8K
+with no loops. The 8-bit
 8x4 scale fabric is a mapping/routing proxy, not a benchmark: it misses the
 50 MHz target (3.11 MHz estimate), and the 8x8 fabric does not fit HX8K at all
 (156% LC). The 8-bit adder is still a hand-mapped two-LUT-per-bit ripple-carry

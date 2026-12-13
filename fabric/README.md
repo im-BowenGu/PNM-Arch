@@ -728,8 +728,46 @@ inside HX8K). The 2x2 window needs only 3 candidate slots, so it is cell-for-cel
 identical to linear sparse. These are nextpnr routed estimates for one clock
 domain, not board measurements, and nextpnr placement is not deterministic: the
 linear-sparse 8x4 row in the earlier table was recorded at 6113 LC / 3.11 MHz,
-so treat the last digit as run-to-run noise. Pipeline (`PIPELINE=1`) variants of
-the geometric images were not added or measured here.
+so treat the last digit as run-to-run noise. The geometric images also compose
+with the routing pipeline (`GEOMETRIC=1` + `PIPELINE=1`); that measured
+composition is in "Geometric plus routing pipeline (measured)" below.
+
+### Geometric plus routing pipeline (measured)
+
+`GEOMETRIC=1` also composes with the routing pipeline: `SPARSE=1` +
+`GEOMETRIC=1` + `PIPELINE=1` keeps the Manhattan-window muxes and adds one
+routing register per tile output. The packed image is byte-identical to the
+plain geometric image (the `cmp` steps in `fpga_fabric_geometric_pipe_demo.sh`);
+the pipeline is RTL elaboration, not configuration bits. Mapping
+(`synth_ice40 -noabc -noabc9`, `PNM_SYNTH_MEM_GB=8`):
+
+| Fabric / adder | Config bits | Cells (Yosys total) | `SB_LUT4` | `SB_DFF*` |
+| --- | ---: | ---: | ---: | ---: |
+| 2x2, 2-bit | 144 | **513** (518 incl. 5 `$scopeinfo`) | **217** | **296** |
+| 4x4, 4-bit | 617 | **2533** (2550 incl. 17 `$scopeinfo`) | **1267** | **1266** |
+| 8x4, 8-bit | 1238 | **6347** (6380 incl. 33 `$scopeinfo`) | **3807** | **2540** |
+
+Versus the geometric mapping rows, the LUT and carry counts are unchanged and
+the only delta is the `NTILES` routing registers (+4/+16/+32 DFF). Route on HX8K
+(`nextpnr-ice40` 0.11.1 + icepack, target 50 MHz, auto-placed I/O,
+`--timing-allow-fail`):
+
+| Fabric / adder | LC | RAM | `SB_IO` | `SB_GB` | Routed Fmax | Loops | `.bin` |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| 2x2, 2-bit | 511/7680 (6%) | 0/32 | 13/206 | 4/8 | **96.14 MHz** | none | 135100 B |
+| 4x4, 4-bit | **2519/7680 (32%)** | 0/32 | 19/206 | 4/8 | **76.27 MHz** | none | 135100 B |
+| 8x4, 8-bit | **6317/7680 (82%)** | 0/32 | 31/206 | 4/8 | **73.02 MHz** | none | 135100 B |
+
+All three place and route loop-free and fit HX8K. The combined mode raises the
+geometric combinational estimate (27.70/6.39/3.16 MHz) to 96.14/76.27/73.02 MHz
+on the same LC/IO/GB footprint, at route latency 2/4/8 with per-output depth
+`s0=1..`, matching the carry chain (`s0=1, s1=2, ..., s7=8, cout=8` on 8x4).
+The 2x2 figure matches the linear sparse+pipeline row (96.14 MHz); the 4x4/8x4
+figures are below the sparse+pipeline rows (84.13/81.99 MHz), consistent with
+the wider geometric decode, and nextpnr placement is not deterministic, so read
+them as routed estimates with a run-to-run spread rather than stable values.
+These are nextpnr estimates for one clock domain, not board or throughput
+measurements.
 
 ### Registered-feedback sequential place-and-route
 
@@ -885,7 +923,7 @@ all index-increasing). Its packed image is unchanged by the contract:
 python3 -m unittest discover -s fabric -p 'test_gen_fabric_config.py' -v
 ```
 
-108 tests cover the default 2x2 widths (`CONFIG_W=144`), the 4x4 widths
+112 tests cover the default 2x2 widths (`CONFIG_W=144`), the 4x4 widths
 (`CONFIG_W=617`), the 8x4/8x8 sparse scale widths (`CONFIG_W=1238`/`2431`),
 pool order, LUT parsing, the hand-mapped tile fields, an
 exhaustive Python evaluation of the packed image over all 32 input vectors (2x2)
@@ -909,6 +947,11 @@ tests check that the three `*_sparse_pipe.json` specs keep the sparse packed
 image byte-for-byte, report route latency 2/4/8 with per-output
 `1/2/2`, `1/2/3/4/4`, and `1..8/8`, agree with `--sparse --pipeline` on the
 plain sparse specs, and emit both routing and pipe-latency header/map fields.
+The combined geometric+pipeline tests check that the three
+`*_geometric_pipe.json` specs keep the geometric packed image byte-for-byte,
+report route latency 2/4/8 with the same per-output depths, agree with
+`pipeline=True` on the plain geometric specs, and emit the geometric, sparse,
+and pipe-latency header fields.
 
 The 8-bit scale tests check the 8x4 (`CONFIG_W=1238`) and 8x8 (`CONFIG_W=2431`)
 layouts, the 16 used carry-chain tiles and spare tiles, the t-1/t-2 carry
@@ -953,6 +996,7 @@ bash fpga_fabric_sparse_demo.sh
 bash fpga_fabric_sparse_pipe_demo.sh
 bash fpga_fabric_scale_demo.sh
 bash fpga_fabric_geometric_demo.sh
+bash fpga_fabric_geometric_pipe_demo.sh
 bash fpga_fabric_regfb_demo.sh
 ```
 
@@ -1011,6 +1055,14 @@ header's `WINDOW=2`, and runs the same exhaustive check: 32/32 (2x2), 512/512
 (4x4), and 131072/131072 (8x4) vectors. The 8x4 geometric run takes about 10 s
 in `vvp` here.
 
+The geometric+pipeline script generates the three `*_geometric_pipe.json` images,
+checks their `.hex`/`bitstream.hex` are byte-identical to the geometric images,
+shifts each bitstream into `fpga_fabric_serial` with `SPARSE=1`, `GEOMETRIC=1`
+and `PIPELINE=1`, and runs `tb_fpga_fabric_geometric_pipe_serial.v`: 32/32 (2x2,
+latency 2), 512/512 (4x4, latency 4), and 131072/131072 (8x4, latency 8) vectors,
+with a pre-latency observation required for every nonzero-latency output. The
+8x4 run takes about 16 s in `vvp` here.
+
 The ninth script generates the registered-feedback counter/FSM images, shifts
 each bitstream into `fpga_fabric_serial` with `REG_FEEDBACK=1`, and runs
 `tb_fpga_fabric_regfb_serial.v`. It checks the post-reset all-zero state and then
@@ -1040,6 +1092,9 @@ Measured PASS lines in this checkout:
 *** GEOMETRIC SERIAL BITSTREAM 2x2 2-BIT ADDER TEST PASSED (32/32 vectors, 96 checks, config=144 bits, window=2, max-taps=3, LSB-first) ***
 *** GEOMETRIC SERIAL BITSTREAM 4x4 4-BIT ADDER TEST PASSED (512/512 vectors, 2560 checks, config=617 bits, window=2, max-taps=6, LSB-first) ***
 *** GEOMETRIC SERIAL BITSTREAM 8x4 8-BIT ADDER TEST PASSED (131072/131072 vectors, 1179648 checks, config=1238 bits, window=2, max-taps=6, LSB-first) ***
+*** GEOMETRIC ROUTING-PIPELINED SERIAL 2x2 2-BIT ADDER TEST PASSED (32/32 vectors, 224 checks, config=144 bits, window=2, max-taps=3, max-latency=2, proofs=58, LSB-first) ***
+*** GEOMETRIC ROUTING-PIPELINED SERIAL 4x4 4-BIT ADDER TEST PASSED (512/512 vectors, 8192 checks, config=617 bits, window=2, max-taps=6, max-latency=4, proofs=1446, LSB-first) ***
+*** GEOMETRIC ROUTING-PIPELINED SERIAL 8x4 8-BIT ADDER TEST PASSED (131072/131072 vectors, 6029312 checks, config=1238 bits, window=2, max-taps=6, max-latency=8, proofs=430750, LSB-first) ***
 *** REGISTERED-FEEDBACK 4x4 4-BIT COUNTER TEST PASSED (20 updates, 21 checks, config=612 bits, LSB-first) ***
 *** REGISTERED-FEEDBACK 4x4 MOD-3 FSM TEST PASSED (9 updates, 10 checks, config=602 bits, LSB-first) ***
 ```
@@ -1344,7 +1399,7 @@ and the per-run check/proof counts are in the measured summary below.
 
 | Check | Result |
 | --- | --- |
-| Generator unit tests | 108/108 `unittest` pass |
+| Generator unit tests | 112/112 `unittest` pass |
 | Adder self-check (2x2, parallel) | 32/32 vectors, 448 checks, PASS (runtime-load + fixed-config) |
 | LUT4+FF self-check | 16/16 addresses + FF select + reset, 22 checks, PASS |
 | Serial 2x2 self-check | 32/32 vectors, 96 checks, PASS (144-bit LSB-first bitstream + `cfg_load`) |
@@ -1363,9 +1418,12 @@ and the per-run check/proof counts are in the measured summary below.
 | Geometric 2x2 self-check | 32/32 vectors, 96 checks, 144-bit LSB-first geometric bitstream (3 candidate slots) + `cfg_load`, PASS |
 | Geometric 4x4 self-check | 512/512 vectors, 2560 checks, 617-bit LSB-first geometric bitstream (6 candidate slots) + `cfg_load`, PASS |
 | Geometric 8x4 8-bit self-check | **131072/131072** vectors, 1,179,648 checks, 1238-bit LSB-first geometric bitstream (6 candidate slots) + `cfg_load`, latency 0, PASS |
+| Geometric+pipeline 2x2 self-check | 32/32 vectors, 224 checks, route latency 2 (per-output 1/2/2), 58 pre-latency proofs, PASS |
+| Geometric+pipeline 4x4 self-check | 512/512 vectors, 8192 checks, route latency 4 (per-output 1/2/3/4/4), 1446 pre-latency proofs, PASS |
+| Geometric+pipeline 8x4 8-bit self-check | **131072/131072** vectors, 6,029,312 checks, route latency 8 (per-output 1..8/8), 430750 pre-latency proofs, PASS |
 | Registered-feedback counter self-check | 20 updates (21 states incl. post-reset), 612-bit LSB-first bitstream, one update per clock, stall/timeout checked, PASS |
 | Registered-feedback mod-3 FSM self-check | 9 updates (10 states incl. post-reset), 602-bit LSB-first bitstream, three full cycles, stall/timeout checked, PASS |
-| Configuration | 2x2: 144 bits, 4 tiles, 11-source pool, 5 reserved select codes; 4x4: 617 bits, 16 tiles, 27-source pool, 5 reserved select codes; sparse 2x2: 144 bits, 11-source local pool; sparse 4x4: 553 bits, 15-source local pool; sparse 8x4: 1238 bits, 32 tiles, 23-source local pool; sparse 8x8: 2431 bits, 64 tiles; geometric 2x2: 144 bits, 10-source pool (3 candidates); geometric 4x4: 617 bits, 17-source pool (6 candidates); geometric 8x4: 1238 bits, 25-source pool (6 candidates); regfb counter: 612 bits, regfb FSM: 602 bits (dense pool) |
+| Configuration | 2x2: 144 bits, 4 tiles, 11-source pool, 5 reserved select codes; 4x4: 617 bits, 16 tiles, 27-source pool, 5 reserved select codes; sparse 2x2: 144 bits, 11-source local pool; sparse 4x4: 553 bits, 15-source local pool; sparse 8x4: 1238 bits, 32 tiles, 23-source local pool; sparse 8x8: 2431 bits, 64 tiles; geometric 2x2: 144 bits, 10-source pool (3 candidates); geometric 4x4: 617 bits, 17-source pool (6 candidates); geometric 8x4: 1238 bits, 25-source pool (6 candidates); geometric+pipeline reuses the geometric images (144/617/1238 bits); regfb counter: 612 bits, regfb FSM: 602 bits (dense pool) |
 | Configured adder mapping | 10 `SB_LUT4`, 0 DFF, 0 CARRY, 0 BRAM (15 cells incl. scopeinfo) |
 | Configured pipelined 2x2 mapping | 10 `SB_LUT4`, 4 DFF, 0 CARRY, 0 BRAM (19 cells incl. 5 scopeinfo) |
 | Configured pipelined 4x4 mapping | 20 `SB_LUT4`, 8 DFF, 0 CARRY, 0 BRAM (45 cells incl. 17 scopeinfo) |
@@ -1386,6 +1444,9 @@ and the per-run check/proof counts are in the measured summary below.
 | 2x2 geometric serial mapping | 217 `SB_LUT4`, 292 DFF, 0 CARRY, 0 BRAM (514 cells incl. scopeinfo) |
 | 4x4 geometric serial mapping | 1267 `SB_LUT4`, 1250 DFF, 0 CARRY, 0 BRAM (2534 cells incl. 17 scopeinfo) |
 | 8x4 geometric serial mapping | 3807 `SB_LUT4`, 2508 DFF, 0 CARRY, 0 BRAM (6348 cells incl. 33 scopeinfo) |
+| 2x2 geometric+pipeline serial mapping | 217 `SB_LUT4`, 296 DFF, 0 CARRY, 0 BRAM (518 cells incl. 5 scopeinfo) |
+| 4x4 geometric+pipeline serial mapping | 1267 `SB_LUT4`, 1266 DFF, 0 CARRY, 0 BRAM (2550 cells incl. 17 scopeinfo) |
+| 8x4 geometric+pipeline serial mapping | 3807 `SB_LUT4`, 2540 DFF, 0 CARRY, 0 BRAM (6380 cells incl. 33 scopeinfo) |
 | Configured regfb 4x4 counter mapping | 6 `SB_LUT4`, 4 DFF, 0 CARRY, 0 BRAM (27 cells incl. 17 scopeinfo) |
 | Configured regfb 4x4 FSM mapping | 2 `SB_LUT4`, 2 DFF, 0 CARRY, 0 BRAM (21 cells incl. 17 scopeinfo) |
 | 4x4 regfb dense-shape serial mapping | 1983 `SB_LUT4`, 1266 DFF, 0 CARRY, 0 BRAM (3266 cells incl. 17 scopeinfo) |
@@ -1411,6 +1472,9 @@ and the per-run check/proof counts are in the measured summary below.
 | 2x2 geometric serial PnR | 511/7680 LC, 13/206 IO, 4/8 GB, **27.70 MHz routed Fmax**, no loops |
 | 4x4 geometric serial PnR | **2519/7680 LC (32%)**, 19/206 IO, 4/8 GB, **6.39 MHz routed Fmax**, no loops |
 | 8x4 geometric serial PnR (8-bit scale) | **6317/7680 LC (82%)**, 31/206 IO, 4/8 GB, **3.16 MHz routed Fmax**, no loops, 135100 B `.bin` |
+| 2x2 geometric+pipeline serial PnR | 511/7680 LC, 13/206 IO, 4/8 GB, **96.14 MHz routed Fmax**, no loops |
+| 4x4 geometric+pipeline serial PnR | **2519/7680 LC (32%)**, 19/206 IO, 4/8 GB, **76.27 MHz routed Fmax**, no loops |
+| 8x4 geometric+pipeline serial PnR (8-bit scale) | **6317/7680 LC (82%)**, 31/206 IO, 4/8 GB, **73.02 MHz routed Fmax**, no loops, 135100 B `.bin` |
 | Configured regfb counter PnR | 12/7680 LC, 23/206 IO, 1/8 GB, **217.11 MHz** (register-to-register), no loops |
 | Configured regfb FSM PnR | 6/7680 LC, 21/206 IO, 1/8 GB, **379.94 MHz** (register-to-register), no loops |
 | 4x4 regfb dense-shape serial PnR | 3235/7680 LC (42%), 19/206 IO, 4/8 GB, **70.44 MHz routed Fmax**, no loops |
@@ -1476,7 +1540,10 @@ and the per-run check/proof counts are in the measured summary below.
   sparse+pipeline rows' 96.14/84.13/81.99 MHz are estimates that clear it, at
   latency 2/4/8. The geometric rows (27.70/6.39/3.16 MHz) are within the
   linear-sparse rows' placement spread and are not a speedup claim. The
-  configured combinational design has no interior timing
+  geometric+pipeline rows (96.14/76.27/73.02 MHz) are the same composition with
+  the Manhattan window and are also nextpnr estimates paid for with latency
+  2/4/8, not a board, power, or throughput result. The configured combinational
+  design has no interior timing
   paths; no board, oscillator, power, or system throughput was measured.
 - **Bitstream size is device-fixed.** 135100 bytes is the packed HX8K image
   size, not the design's resource footprint.
@@ -1498,7 +1565,7 @@ non-self-check run executes the generator unit tests, `fpga_fabric_demo.sh`,
 `fpga_fabric_serial_demo.sh`, `fpga_fabric_pipe_demo.sh`,
 `fpga_fabric_pipe_route_demo.sh`, `fpga_fabric_sparse_demo.sh`,
 `fpga_fabric_sparse_pipe_demo.sh`, `fpga_fabric_scale_demo.sh`,
-`fpga_fabric_geometric_demo.sh`, and
+`fpga_fabric_geometric_demo.sh`, `fpga_fabric_geometric_pipe_demo.sh`, and
 `fpga_fabric_regfb_demo.sh`. The existing OpenTile profile suite is unchanged:
 
 ```sh

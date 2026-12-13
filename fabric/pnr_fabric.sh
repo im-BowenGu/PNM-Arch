@@ -69,6 +69,13 @@
 #            keeps the routing DAG.  2x2/8x4 images match linear sparse; the 4x4
 #            image grows to 617 bits because the window has 6 distinct
 #            predecessors.  Still a simplified connection block, not placement.
+#   geo2r    fpga_fabric_serial with SPARSE=1 GEOMETRIC=1 WINDOW=2 PIPELINE=1
+#   geo4r    fpga_fabric_serial with SPARSE=1 GEOMETRIC=1 WINDOW=2 PIPELINE=1
+#   geo8x4r  fpga_fabric_serial with SPARSE=1 GEOMETRIC=1 WINDOW=2 PIPELINE=1
+#            The combined geometric+routing-pipeline point: the Manhattan-window
+#            muxes plus one routing register per tile output.  The packed image
+#            is identical to the geometric row; only the netlist and route
+#            latency differ (2/4/8 clock edges for the adders).
 #   regfb4counter fpga_fabric_regfb_top with the 4-bit counter image
 #   regfb4fsm     fpga_fabric_regfb_top with the 2-bit mod-3 FSM image
 #            STATIC_CONFIG=1, REG_FEEDBACK=1.  State lives in the routing taps,
@@ -144,6 +151,12 @@ python3 fabric/gen_fabric_config.py \
     --spec fabric/specs/adder4_4x4_geometric.json --out "$GEN" --quiet
 python3 fabric/gen_fabric_config.py \
     --spec fabric/specs/adder8_8x4_geometric.json --out "$GEN" --quiet
+python3 fabric/gen_fabric_config.py \
+    --spec fabric/specs/adder_2x2_geometric_pipe.json --out "$GEN" --quiet
+python3 fabric/gen_fabric_config.py \
+    --spec fabric/specs/adder4_4x4_geometric_pipe.json --out "$GEN" --quiet
+python3 fabric/gen_fabric_config.py \
+    --spec fabric/specs/adder8_8x4_geometric_pipe.json --out "$GEN" --quiet
 
 # -- tool discovery ----------------------------------------------------------
 YOSYS=${YOSYS:-}
@@ -338,6 +351,12 @@ synth geo4 fpga_fabric_serial \
     "chparam -set ROWS 4 -set COLS 4 -set N_IN 9 -set N_OUT 5 -set SPARSE 1 -set GEOMETRIC 1 -set WINDOW 2 fpga_fabric_serial;"
 synth geo8x4 fpga_fabric_serial \
     "chparam -set ROWS 8 -set COLS 4 -set N_IN 17 -set N_OUT 9 -set SPARSE 1 -set GEOMETRIC 1 -set WINDOW 2 fpga_fabric_serial;"
+synth geo2r fpga_fabric_serial \
+    "chparam -set SPARSE 1 -set GEOMETRIC 1 -set WINDOW 2 -set PIPELINE 1 fpga_fabric_serial;"
+synth geo4r fpga_fabric_serial \
+    "chparam -set ROWS 4 -set COLS 4 -set N_IN 9 -set N_OUT 5 -set SPARSE 1 -set GEOMETRIC 1 -set WINDOW 2 -set PIPELINE 1 fpga_fabric_serial;"
+synth geo8x4r fpga_fabric_serial \
+    "chparam -set ROWS 8 -set COLS 4 -set N_IN 17 -set N_OUT 9 -set SPARSE 1 -set GEOMETRIC 1 -set WINDOW 2 -set PIPELINE 1 fpga_fabric_serial;"
 synth regfb4counter fpga_fabric_regfb_top
 synth regfb4fsm fpga_fabric_regfb_top "" "-D FABRIC_REGFB_FSM"
 synth serial4rfb fpga_fabric_serial \
@@ -374,6 +393,9 @@ pnr sparse8x4r
 pnr geo2
 pnr geo4
 pnr geo8x4
+pnr geo2r
+pnr geo4r
+pnr geo8x4r
 pnr regfb4counter
 pnr regfb4fsm
 pnr serial4rfb
@@ -390,12 +412,13 @@ echo "          sparse adder_2x2 (144-bit); sparse adder4_4x4 (553-bit)"
 echo "          sparse adder8_8x4 (1238-bit, 32 tiles); sparse adder8_8x8 (2431-bit, 64 tiles)"
 echo "          sparse+pipeline reuse the sparse images (route registers are RTL)"
 echo "          geometric 2x2/4x4/8x4 (144/617/1238-bit, Manhattan radius 2)"
+echo "          geometric+pipeline reuse the geometric images (route registers are RTL)"
 echo "          regfb4 counter/FSM (612/602-bit dense images, 16-tile registered taps)"
 echo "  pcf: fabric/pnr_fabric.pcf"
 echo "  mapped cells = Yosys total including \$scopeinfo; LC/RAM/IO/GB = nextpnr utilization"
 printf "  %-10s %-6s %-5s %-5s %-5s %-5s %-5s %-16s %-14s %-11s %-13s %s\n" \
     "variant" "cells" "LUT4" "DFF" "CARRY" "RAM" "LC" "RAM" "IO" "GB" "Fmax" "loops"
-for name in fixed pipe2 pipe4 runtime full serial2 serial4 serial2p serial4p serial2r serial4r serial2s serial4s serial8x4s sparse2r sparse4r sparse8x4r geo2 geo4 geo8x4 regfb4counter regfb4fsm serial4rfb serial4rc serial4rf serial8x8s; do
+for name in fixed pipe2 pipe4 runtime full serial2 serial4 serial2p serial4p serial2r serial4r serial2s serial4s serial8x4s sparse2r sparse4r sparse8x4r geo2 geo4 geo8x4 geo2r geo4r geo8x4r regfb4counter regfb4fsm serial4rfb serial4rc serial4rf serial8x8s; do
     [ -n "${S_CELLS[$name]:-}" ] || continue
     if [ "${P_LOOPS[$name]:-0}" = "1" ]; then
         loops="YES"
@@ -433,6 +456,8 @@ echo "  sees strictly earlier tiles within Manhattan distance 2 on the snake-map
 echo "  grid (row 0 L->R, row 1 R->L, ...).  The earlier-tile filter keeps the"
 echo "  graph a DAG, so these rows must route loop-free.  The 4x4 window reserves"
 echo "  17 local sources (617-bit image); 2x2/8x4 widths match linear sparse."
+echo "  geo2r/geo4r/geo8x4r add PIPELINE=1 to that geometric fabric: same packed"
+echo "  image, +NTILES routing DFF, and adder latency 2/4/8 (one cycle per hop)."
 echo "  regfb4counter/regfb4fsm fold the counter/FSM image with REG_FEEDBACK=1;"
 echo "  the taps are real state elements and the tile graph may be cyclic, but"
 echo "  every tile-to-tile path crosses a tap, so nextpnr must report no loops."
@@ -500,6 +525,14 @@ done
 for name in geo2 geo4 geo8x4; do
     if [ "${P_OK[$name]:-0}" != "1" ] || [ "${P_LOOPS[$name]:-0}" != "0" ]; then
         echo "pnr_fabric: $name geometric fabric is not PnR-clean" >&2
+        STATUS=1
+    fi
+done
+# The combined geometric+pipeline rows keep the same DAG and add routing
+# registers, so they must route loop-free too.  geo8x4r is the 8x4 fit check.
+for name in geo2r geo4r geo8x4r; do
+    if [ "${P_OK[$name]:-0}" != "1" ] || [ "${P_LOOPS[$name]:-0}" != "0" ]; then
+        echo "pnr_fabric: $name geometric+pipeline fabric is not PnR-clean" >&2
         STATUS=1
     fi
 done

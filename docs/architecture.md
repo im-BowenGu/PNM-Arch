@@ -71,7 +71,9 @@ interchangeable:
   designs. It counts tile hops from mapped input to mapped output.
 - **Routing-pipeline latency** (`PIPELINE=1`) inserts a register on every tile
   output used as a routing tap. It raises the routed Fmax and adds one clock
-  per hop (2/4/8 cycles on the 2x2/4x4/8x4 adders).
+  per hop (2/4/8 cycles on the 2x2/4x4/8x4 adders). Geometric local routing
+  composes with it: `GEOMETRIC=1` and `PIPELINE=1` are both measured modes, and
+  the combined mode reuses the geometric configuration image.
 - **Sequential state** (`REG_FEEDBACK=1`) registers every tile output and lets a
   tile read any tap, including its own. A design is then a state machine that
   updates one state per clock; there is no finite feed-forward latency to
