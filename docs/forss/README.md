@@ -136,6 +136,8 @@ See [decisions/0001-silicon-tiers.md](decisions/0001-silicon-tiers.md).
   full-device lifecycle, manifests, and swap metrics.
 - [decisions/0004-bms.md](decisions/0004-bms.md) - capability tiers, protocol,
   and boot flows.
+- [decisions/0005-bms-wire-format.md](decisions/0005-bms-wire-format.md) -
+  v0 wire envelope, TLV payload, and message codes.
 
 ## Labeling rule
 

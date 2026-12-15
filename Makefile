@@ -27,6 +27,7 @@ docs-check:
 	$(DOCS_CHECK)
 	$(FORSS_DOCS_CHECK)
 	$(PYTHON) scripts/test_forss_sizing.py
+	$(PYTHON) scripts/check_forss_artifacts.py
 
 verify report: docs-check
 	$(REPORT) --fast

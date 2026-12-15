@@ -1,0 +1,48 @@
+{
+  "schema": "forss.personality-manifest/v0",
+  "id": "verifabric.open-tile-matvec",
+  "version": "0.1.0",
+  "class": "S",
+  "device": {
+    "part": "iCE40-HX8K",
+    "package": "CT256",
+    "speed_grade": "unknown"
+  },
+  "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "provenance": {
+    "source_commit": "0000000",
+    "tool_versions": {
+      "yosys": "unknown",
+      "nextpnr-ice40": "unknown"
+    },
+    "reproducible_build_hash": "unrecorded"
+  },
+  "resources": {
+    "luts": 2224,
+    "dsps": 0,
+    "brams": 0,
+    "io": 0,
+    "clock_domains": 1
+  },
+  "timing": {
+    "clock_mhz": 25.0,
+    "pipeline_latency_cycles": 1,
+    "fmax_mhz": 26.1,
+    "fmax_label": "measured"
+  },
+  "interfaces": {
+    "fabric": "pnm-flit/v1",
+    "bms": "forss-bms/v0"
+  },
+  "swap": {
+    "load_ms": 0,
+    "verify_ms": 0,
+    "label": "projected"
+  },
+  "qualification": {
+    "suite_version": "unversioned",
+    "status": "not-run",
+    "artifact": ""
+  },
+  "license": "Apache-2.0"
+}

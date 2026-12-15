@@ -23,6 +23,7 @@ REQUIRED_FILES = [
     FORSS / "decisions" / "0002-link-budget.md",
     FORSS / "decisions" / "0003-reconfiguration.md",
     FORSS / "decisions" / "0004-bms.md",
+    FORSS / "decisions" / "0005-bms-wire-format.md",
 ]
 
 FORBIDDEN = [

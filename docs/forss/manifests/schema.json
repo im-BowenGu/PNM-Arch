@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pnm-arch.local/forss/personality-manifest.schema.json",
+  "title": "FORSS personality manifest",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "version",
+    "class",
+    "device",
+    "sha256",
+    "provenance",
+    "resources",
+    "timing",
+    "interfaces",
+    "swap",
+    "qualification",
+    "license"
+  ],
+  "properties": {
+    "schema": { "const": "forss.personality-manifest/v0" },
+    "id": { "type": "string", "minLength": 1 },
+    "version": { "type": "string", "minLength": 1 },
+    "class": { "enum": ["S", "M", "L"] },
+    "device": {
+      "type": "object",
+      "required": ["part", "package"],
+      "properties": {
+        "part": { "type": "string" },
+        "package": { "type": "string" },
+        "speed_grade": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "provenance": {
+      "type": "object",
+      "required": ["source_commit", "tool_versions"],
+      "properties": {
+        "source_commit": { "type": "string" },
+        "tool_versions": { "type": "object", "additionalProperties": { "type": "string" } },
+        "reproducible_build_hash": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "resources": {
+      "type": "object",
+      "required": ["luts", "dsps", "brams"],
+      "properties": {
+        "luts": { "type": "integer", "minimum": 0 },
+        "dsps": { "type": "integer", "minimum": 0 },
+        "brams": { "type": "integer", "minimum": 0 },
+        "io": { "type": "integer", "minimum": 0 },
+        "clock_domains": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": true
+    },
+    "timing": {
+      "type": "object",
+      "required": ["clock_mhz", "pipeline_latency_cycles"],
+      "properties": {
+        "clock_mhz": { "type": "number", "exclusiveMinimum": 0 },
+        "pipeline_latency_cycles": { "type": "integer", "minimum": 0 },
+        "fmax_mhz": { "type": "number", "exclusiveMinimum": 0 },
+        "fmax_label": { "enum": ["measured", "derived", "target", "projected"] }
+      },
+      "additionalProperties": true
+    },
+    "interfaces": {
+      "type": "object",
+      "required": ["fabric", "bms"],
+      "properties": {
+        "fabric": { "type": "string" },
+        "bms": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "swap": {
+      "type": "object",
+      "required": ["load_ms", "verify_ms", "label"],
+      "properties": {
+        "load_ms": { "type": "number", "minimum": 0 },
+        "verify_ms": { "type": "number", "minimum": 0 },
+        "label": { "enum": ["measured", "derived", "target", "projected"] }
+      },
+      "additionalProperties": true
+    },
+    "qualification": {
+      "type": "object",
+      "required": ["suite_version", "status"],
+      "properties": {
+        "suite_version": { "type": "string" },
+        "status": { "enum": ["not-run", "pass", "fail"] },
+        "artifact": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "license": { "type": "string" }
+  },
+  "additionalProperties": false
+}

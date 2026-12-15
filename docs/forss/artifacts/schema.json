@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pnm-arch.local/forss/measurement-artifact.schema.json",
+  "title": "FORSS measurement artifact",
+  "type": "object",
+  "required": ["schema", "gate", "label", "date", "status", "hardware", "software", "measurements"],
+  "properties": {
+    "schema": { "const": "forss.measurement-artifact/v0" },
+    "gate": { "enum": ["gate0", "gate1", "gate2", "gate3", "gate4", "gate5"] },
+    "label": { "enum": ["measured", "derived"] },
+    "date": { "type": "string", "format": "date" },
+    "status": { "enum": ["pass", "fail", "partial"] },
+    "hardware": {
+      "type": "object",
+      "required": ["class", "device", "board", "memory_gb"],
+      "properties": {
+        "class": { "enum": ["S", "M", "L"] },
+        "device": { "type": "string" },
+        "board": { "type": "string" },
+        "memory_gb": { "type": "number", "minimum": 0 },
+        "node_count": { "type": "integer", "minimum": 1 },
+        "serials": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": true
+    },
+    "software": {
+      "type": "object",
+      "required": ["repo_commit", "commands"],
+      "properties": {
+        "repo_commit": { "type": "string" },
+        "tool_versions": { "type": "object", "additionalProperties": { "type": "string" } },
+        "commands": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+      },
+      "additionalProperties": true
+    },
+    "measurements": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "value", "unit", "label"],
+        "properties": {
+          "name": { "type": "string" },
+          "value": {},
+          "unit": { "type": "string" },
+          "label": { "enum": ["measured", "derived"] },
+          "notes": { "type": "string" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "sha256"],
+        "properties": {
+          "path": { "type": "string" },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "notes": { "type": "string" }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,37 @@
+{
+  "schema": "forss.measurement-artifact/v0",
+  "gate": "gate1",
+  "label": "measured",
+  "date": "2026-12-15",
+  "status": "partial",
+  "hardware": {
+    "class": "S",
+    "device": "LFE5U-85F",
+    "board": "example-eCP5-board",
+    "memory_gb": 0.5,
+    "node_count": 1,
+    "serials": ["example-0001"]
+  },
+  "software": {
+    "repo_commit": "0000000",
+    "tool_versions": {
+      "yosys": "unknown",
+      "nextpnr-ecp5": "unknown"
+    },
+    "commands": [
+      "python3 scripts/bms_lifecycle_smoke.py --port /dev/ttyUSB0",
+      "python3 scripts/forss_sizing.py --json"
+    ]
+  },
+  "measurements": [
+    {
+      "name": "boot.identify_ms",
+      "value": 0,
+      "unit": "ms",
+      "label": "measured",
+      "notes": "Example placeholder; replace with measured value."
+    }
+  ],
+  "artifacts": [],
+  "notes": "Example only. Not a measured result."
+}

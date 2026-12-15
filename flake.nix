@@ -175,9 +175,8 @@ EOF
 
               echo "=== Running Go co-sim tests ==="
               # The fast matrix below exercises the generators and HDL benches;
-              # this covers the model and claims tests that guard the paper and
-              # README figures.
-              ( cd sim && go test ./internal/pnm/ )
+              # this covers the model, claims, and FORSS contract tests.
+              ( cd sim && go test ./internal/pnm/ ./internal/forss/bms/ )
 
               make verify-fabric
             '';
