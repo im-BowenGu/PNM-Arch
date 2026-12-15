@@ -42,9 +42,9 @@ management or fabric contract.
 
 | Class | Device class | Bitstream flow | Memory | Intended role |
 | --- | --- | --- | --- | --- |
-| S | ECP5-85F | Fully open: Yosys + nextpnr + prjtrellis | Commodity DDR3 class, 8 GB target | Fully open floor; control-plane and personality development |
-| M | Artix-7 200T class | Open bitstream documentation and open PnR path, with maturity caveats; vendor synthesis may be used | Commodity DDR3/DDR3L class, 16-32 GB target | First buildable article; open-bitstream tier |
-| L | Kintex-7 410T / UltraScale+ class | Vendor flow | DDR3 (Kintex-7) or hard LPDDR4/DDR4/HBM (UltraScale+/Versal), 32-128 GB target | Capacity-parity tier; highest compute and memory |
+| S | ECP5-85F | Fully open: Yosys + nextpnr + prjtrellis | Commodity DDR3 class, 8 GB target | Fully open floor; control-plane and personality development; first bring-up board |
+| M | Artix-7 200T class | Open bitstream documentation and open PnR path, with maturity caveats; vendor synthesis may be used | Commodity DDR3/DDR3L class, >=64 GB target per node (COTS bring-up may be smaller) | First buildable capacity article; open-bitstream tier |
+| L | Kintex-7 410T / UltraScale+ class | Vendor flow | DDR3 (Kintex-7) or hard LPDDR4/DDR4/HBM (UltraScale+/Versal), >=64 GB target | Capacity-parity tier; highest compute and memory |
 
 Class L is intentionally a family, not a part number. The node manifest records
 the exact device; the architecture does not depend on it.
@@ -65,16 +65,18 @@ the manifest. They do not live in the protocol.
 
 ## Selection rule
 
-- **First article: class M.** It is the best balance of capability and
+- **First bring-up board: class S (ECP5-85F).** It has a fully open flow and is
+  the lowest-risk bench for BMS, node-shell, and link bring-up. It does not
+  satisfy the class M capacity target.
+- **First capacity article: class M.** It is the best balance of capability and
   open-bitstream availability, and it is large enough to run a real personality
-  and a real link.
+  and a real link. Capacity articles target 64 GB or more per node.
 - **Capacity parity: class L.** Use it when the question is "can the
   architecture reach PNM-class capacity," not for the first bring-up.
-- **Fully open floor: class S.** Use it for BMS development, personality
-  bring-up, and the claim that the architecture has a fully open instantiation.
 
 The same measurement ladder applies to every class. A class that has not passed
-a gate has no result, regardless of its device.
+a gate has no result, regardless of its device. A bring-up result on class S is
+bench evidence for the contract, not a class M or class L capacity result.
 
 ## Consequences
 
@@ -100,7 +102,9 @@ a gate has no result, regardless of its device.
 
 ## Open items
 
-- Exact class M device and board memory topology.
+- Exact class M device and board memory topology for a >=64 GB/node carrier.
+- ECP5-85F bring-up board selection (ULX3S, OrangeCrab, or custom) and its DDR3 topology.
 - Class L device shortlist and whether LPDDR4/5 or HBM is the first target.
 - Whether class M synthesis uses Yosys alone or a vendor front end; the
   bitstream flow remains documented either way.
+- BMS transport for the first article: UART/SPI for Tier 1 bring-up, Ethernet for Tier 2.

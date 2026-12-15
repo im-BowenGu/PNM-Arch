@@ -226,12 +226,13 @@ availability curves) is labeled as engineering estimate, not claimed away.
 ### Power and heat
 
 Because nothing spends energy speculating — no caches re-fetching, no cores fetching
-instructions, no coherence traffic — a node idles in the watt range and works at
-roughly fifteen watts: about nine for the arithmetic die, five for its DRAM module,
-one for its share of the wiring. Sixty-four nodes make about a kilowatt per board; a
-full chassis lands in the eight-to-ten-kilowatt band including fabric, conversion, and
-cooling losses — two orders of magnitude below the GPU fleet needed to hold the same
-bytes.
+instructions, no coherence traffic — a node's active power is dominated by its two
+64 GB DRAM modules, not the arithmetic die. The arithmetic model in
+`sim/internal/pnm/energy.go` puts a fully active node at about ~19 W (~8.8 W
+arithmetic plus ~10 W for two 64 GB modules at ~5 W each, 1 GHz), so a 512-node
+chassis lands around ~9.9 kW including fabric, conversion, and cooling losses.
+About 52% of that active power is DRAM refresh and activation overhead; at idle the
+refresh floor is ~93%. These are first-order estimates, not measurements.
 
 ### Scaling
 

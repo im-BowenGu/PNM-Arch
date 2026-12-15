@@ -107,6 +107,6 @@ whether the model is trustworthy.
 
 ## Open items
 
-- The first article's board-local link technology: parallel/LVDS versus SerDes.
-- The class M device's usable SerDes count and line rate.
+- The first article's board-local link technology: parallel/LVDS or low-rate source-synchronous links for Gate 1/2; defer high-rate SerDes/gearbox complexity until the shell and BMS work.
+- The class M device's usable SerDes count and line rate (must be derived from the selected device and measured service rate before sizing the spine).
 - Whether the first spine tier is a passive board or an FPGA repeater.

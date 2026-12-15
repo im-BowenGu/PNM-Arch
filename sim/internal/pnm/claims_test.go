@@ -102,4 +102,10 @@ func TestCorrectedClaimsPresent(t *testing.T) {
 			t.Errorf("README.md is missing the corrected figure %q", want)
 		}
 	}
+	pnm := repoFile(t, "docs/pnm.md")
+	for _, want := range []string{"~19 W per node", "~9.9 kW per chassis", "52%", "DRAM refresh"} {
+		if !strings.Contains(pnm, want) {
+			t.Errorf("docs/pnm.md is missing the corrected figure %q", want)
+		}
+	}
 }

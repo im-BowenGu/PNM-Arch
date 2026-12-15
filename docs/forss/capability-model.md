@@ -22,15 +22,20 @@ numbers below are `target` values for the first article and its neighbors. They
 are peak DSP-based estimates before memory constraints, and they will be
 replaced by `measured` values at each gate.
 
-| Class | Device class | LUT4 | DSP | BRAM | Memory/node | BW/node | Links | INT8 peak/node | Power/node |
+| Class | Device class | Logic cells (LUT/FF) | DSP | BRAM | Memory/node (target) | Node memory BW (target) | Link budget (target) | INT8 peak/node (target) | Power/node (target) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| S | ECP5-85F | 84k | 156 | 3.7 Mb | 8 GB | ~12.8 GB/s | 4 x low-Gb/s | ~60 GOPS | ~8 W |
-| M | Artix-7 200T | 215k | 740 | 13 Mb | 16-32 GB | ~25 GB/s | 4 x 6.6 Gb/s | ~200-370 GOPS | ~15-20 W |
-| L | Kintex-7 410T / UltraScale+ | 400k+ | 1540+ | 28 Mb+ | 32-128 GB | ~25-100 GB/s | device-defined | ~0.5-3 TOPS | ~25-40 W |
+| S | ECP5-85F | 84k LUT4 cells | 156 | 3.7 Mb | 8 GB | ~12.8 GB/s (1x DDR3L-1600 x64) | 4 x low-Gb/s, board-local; spine sized per 0002 | ~60 GOPS | ~8 W |
+| M | Artix-7 200T | 215k logic cells (134.6k 6-LUT) | 740 | 13 Mb | >=64 GB (custom carrier); COTS bring-up may be smaller | ~25 GB/s (2x DDR3L-1600 x64, target) | link count/rate sized from measured service rate (0002) | ~200-370 GOPS | ~15-20 W |
+| L | Kintex-7 410T / UltraScale+ class | 400k+ logic cells | 1540+ | 28 Mb+ | >=64 GB | ~25-100 GB/s (memory-technology dependent) | device-defined, sized per 0002 | ~0.5-3 TOPS | ~25-40 W |
 
 Class S and M assume commodity DDR3/DDR3L memory. Class L spans DDR3
 (Kintex-7) through hard LPDDR4/DDR4/HBM (UltraScale+/Versal); the memory
 technology is part of the class L manifest, not the architecture.
+
+The "Memory/node" column is a target, not a COTS board guarantee. The first
+class M bring-up board may ship less memory; a class M capacity article targets
+64 GB or more per node on a custom carrier. Any measured bring-up records the
+actual populated memory in its manifest.
 
 Assumptions:
 
@@ -47,23 +52,25 @@ Assumptions:
 `N = 512`. Capacity and bandwidth scale by replication. Compute scales by
 personality and is bounded by power.
 
-| Class | Capacity | Aggregate BW | INT8 peak | Chassis power |
+| Class | Capacity (target) | Aggregate BW (target) | INT8 peak (target) | Chassis power (target) |
 | --- | --- | --- | --- | --- |
 | S | 4 TB | ~6.5 TB/s | ~30 TOPS | ~4-6 kW |
-| M | 8-16 TB | ~13 TB/s | ~100-190 TOPS | ~8-12 kW |
-| L | 16-64 TB | ~13-51 TB/s | ~0.25-1.5 POPS | ~13-20 kW |
+| M | >=32 TB (64 GB/node) | ~13 TB/s | ~100-190 TOPS | ~8-12 kW |
+| L | 32-64 TB (64-128 GB/node) | ~13-51 TB/s | ~0.25-1.5 POPS | ~13-20 kW |
 
-Every entry in this table is `target`. The first measured row replaces the
-corresponding target row; the others remain labeled.
+Every entry in this table is `target`. The class M row assumes the 64 GB/node
+capacity target; a bring-up article with smaller populated memory is recorded
+as measured, not substituted into this target row. The first measured row
+replaces the corresponding target row; the others remain labeled.
 
 ## Relationship to PNM
 
 PNM: 512 nodes, 64 TB, ~262 TB/s node-local aggregate, 197 TFLOPS FP64 as
 specified, 1.024 TFLOPS as instantiated, ~19 W/node, ~9.9 kW chassis.
 
-| Property | PNM chassis | FORSS class L | FORSS class M |
+| Property | PNM chassis | FORSS class L (target) | FORSS class M (target) |
 | --- | --- | --- | --- |
-| Capacity | 64 TB | 16-64 TB | 8-16 TB |
+| Capacity | 64 TB | 32-64 TB | >=32 TB (64 GB/node) |
 | Node bandwidth | ~512 GB/s | ~25-100 GB/s | ~25 GB/s |
 | Chassis bandwidth | ~262 TB/s | ~13-51 TB/s | ~13 TB/s |
 | Compute basis | FP64 MAC ASIC | FPGA DSP / soft logic | FPGA DSP / soft logic |

@@ -24,12 +24,12 @@ with an FPGA node whose function is a scheduled resource:
 
 The result is not a faster ASIC. It is a machine whose capacity scales by
 replication, whose compute scales by personality, and whose flexibility is
-measured rather than assumed.
+intended to be measured rather than assumed.
 
 ## Thesis
 
 > Capacity scales by replication. Compute scales by personality. Flexibility is
-> scheduled. Every tier is measured.
+> scheduled. Every tier is measured before it is claimed.
 
 ## Naming
 
@@ -37,7 +37,7 @@ measured rather than assumed.
 | --- | --- |
 | **FORSS** | The adaptation: free, open, reprogrammable, scalable supercomputing on FPGA nodes. |
 | **PNM** | The existing 512-node spatial chassis built around fixed-function MAC ASICs. Background, not a FORSS result. |
-| **VeriFabric** | The personality library: LUT fabric, OpenTile, table-lookup datapath, MAC array. |
+| **VeriFabric** | The compute-element work in this repository: LUT fabric and OpenTile. Candidate FORSS personalities also include a table-lookup datapath and a MAC array; they are not packaged as FORSS personalities yet. |
 | **OpenTile** | The measured matvec personality inside VeriFabric. |
 
 The acronym is ordered: **F**ree, **O**pen, **R**eprogrammable, **S**calable,
@@ -98,9 +98,13 @@ BMS protocol, one wire format, and one compiler IR:
 
 - **S** - fully open bitstream flow, small capacity, control-plane and
   personality-development platform.
-- **M** - open-bitstream 7-series class, the first buildable article.
-- **L** - vendor-flow devices with hard LPDDR/HBM controllers, the
-  capacity-parity tier.
+- **M** - open-bitstream 7-series class, the first buildable capacity article.
+- **L** - vendor-flow devices with commodity DDR3 through hard LPDDR/HBM
+  controllers, the capacity-parity tier.
+
+The first bring-up board is class S (ECP5-85F) to exercise the open flow, BMS,
+and node shell. Class M remains the first capacity article, with a 64 GB or
+larger memory target per node.
 
 See [decisions/0001-silicon-tiers.md](decisions/0001-silicon-tiers.md).
 
@@ -123,6 +127,7 @@ See [decisions/0001-silicon-tiers.md](decisions/0001-silicon-tiers.md).
 - [capability-model.md](capability-model.md) - the four axes, metrics, and
   target envelope.
 - [measurement-ladder.md](measurement-ladder.md) - 1/4/16/64/512 gates.
+- [board-options.md](board-options.md) - bring-up board options and selection.
 - [decisions/0001-silicon-tiers.md](decisions/0001-silicon-tiers.md) - S/M/L
   contracts and tier invariance.
 - [decisions/0002-link-budget.md](decisions/0002-link-budget.md) - spine sizing

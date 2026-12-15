@@ -19,11 +19,14 @@ PYTHON ?= python3
 REPORT := $(PYTHON) scripts/verifabric_report.py
 CHECK := $(PYTHON) scripts/check_report.py
 DOCS_CHECK := $(PYTHON) scripts/check_docs_links.py
+FORSS_DOCS_CHECK := $(PYTHON) scripts/check_forss_docs.py
 
 .PHONY: verify report verify-fabric verify-full report-full docs-check clean
 
 docs-check:
 	$(DOCS_CHECK)
+	$(FORSS_DOCS_CHECK)
+	$(PYTHON) scripts/test_forss_sizing.py
 
 verify report: docs-check
 	$(REPORT) --fast
