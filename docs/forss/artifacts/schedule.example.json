@@ -1,0 +1,77 @@
+{
+  "schema": "forss.reconfiguration-schedule/v0",
+  "label": "projected",
+  "inputs": {
+    "personality_map": [
+      {"node": "n0", "personality": "open-tile-matvec", "version": "0.1.0"},
+      {"node": "n1", "personality": "open-tile-matvec", "version": "0.1.0"}
+    ],
+    "node_availability": [
+      {"node": "n0", "available_from_ms": 0, "available_until_ms": 10000},
+      {"node": "n1", "available_from_ms": 0, "available_until_ms": 10000}
+    ],
+    "swap_cost_model": [
+      {
+        "selector": {"class": "S"},
+        "quiesce_ms": 1,
+        "drain_ms": 1,
+        "load_ms": 100,
+        "verify_ms": 10,
+        "activate_ms": 1,
+        "resume_ms": 1,
+        "label": "projected"
+      }
+    ],
+    "workload_windows": [
+      {"node": "n0", "start_ms": 0, "end_ms": 50, "name": "batch-a"}
+    ],
+    "requested_swaps": [
+      {"node": "n0", "to_personality": "mac-array", "to_version": "0.1.0", "reason": "personality change"}
+    ]
+  },
+  "schedule": [
+    {
+      "node": "n0",
+      "from_personality": "open-tile-matvec",
+      "from_version": "0.1.0",
+      "to_personality": "mac-array",
+      "to_version": "0.1.0",
+      "cost_label": "projected",
+      "start_ms": 50,
+      "end_ms": 164,
+      "unroutable": {"start_ms": 50, "end_ms": 164},
+      "windows": {
+        "quiesce": {"start_ms": 50, "end_ms": 51},
+        "drain": {"start_ms": 51, "end_ms": 52},
+        "load": {"start_ms": 52, "end_ms": 152},
+        "verify": {"start_ms": 152, "end_ms": 162},
+        "activate": {"start_ms": 162, "end_ms": 163},
+        "resume": {"start_ms": 163, "end_ms": 164}
+      },
+      "rollback": {
+        "on_verify_failure": true,
+        "windows": {
+          "quiesce": {"start_ms": 152, "end_ms": 152},
+          "drain": {"start_ms": 152, "end_ms": 152},
+          "load": {"start_ms": 152, "end_ms": 252},
+          "verify": {"start_ms": 252, "end_ms": 262},
+          "activate": {"start_ms": 262, "end_ms": 263},
+          "resume": {"start_ms": 263, "end_ms": 264}
+        },
+        "unroutable": {"start_ms": 152, "end_ms": 264}
+      }
+    }
+  ],
+  "invariants": {
+    "no_dispatch_to_draining_loading_node": true,
+    "one_inflight_swap_per_node": true,
+    "rollback_on_verify_failure": true
+  },
+  "metrics": {
+    "planned_swaps": 1,
+    "total_unroutable_ms": 114,
+    "max_node_unroutable_ms": 114,
+    "makespan_ms": 164,
+    "label": "projected"
+  }
+}

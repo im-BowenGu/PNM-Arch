@@ -128,6 +128,10 @@ See [decisions/0001-silicon-tiers.md](decisions/0001-silicon-tiers.md).
   target envelope.
 - [measurement-ladder.md](measurement-ladder.md) - 1/4/16/64/512 gates.
 - [board-options.md](board-options.md) - bring-up board options and selection.
+- [measurement-harness.md](measurement-harness.md) - minimum Gate 1 capture procedure.
+- [node-shell.md](node-shell.md) - fixed shell contract, register map, personality boundary.
+- [link.md](link.md) - board-local link wrapper and flit retiming contract.
+- [reconfiguration-scheduler.md](reconfiguration-scheduler.md) - deterministic swap planning contract.
 - [decisions/0001-silicon-tiers.md](decisions/0001-silicon-tiers.md) - S/M/L
   contracts and tier invariance.
 - [decisions/0002-link-budget.md](decisions/0002-link-budget.md) - spine sizing

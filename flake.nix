@@ -176,7 +176,10 @@ EOF
               echo "=== Running Go co-sim tests ==="
               # The fast matrix below exercises the generators and HDL benches;
               # this covers the model, claims, and FORSS contract tests.
-              ( cd sim && go test ./internal/pnm/ ./internal/forss/bms/ )
+              ( cd sim && go test ./internal/pnm/ ./internal/forss/... )
+
+              echo "=== Running FORSS node-shell testbench ==="
+              ( cd forss/rtl && bash run_tb_node_shell.sh )
 
               make verify-fabric
             '';
