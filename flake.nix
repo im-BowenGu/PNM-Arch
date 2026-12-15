@@ -181,6 +181,9 @@ EOF
               echo "=== Running FORSS node-shell testbench ==="
               ( cd forss/rtl && bash run_tb_node_shell.sh )
 
+              echo "=== Running FORSS bring-up smoke ==="
+              bash scripts/forss_smoke.sh
+
               make verify-fabric
             '';
 

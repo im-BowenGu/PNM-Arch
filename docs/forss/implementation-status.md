@@ -20,6 +20,7 @@ it is not a hardware result.
 | --- | --- | --- |
 | BMS lifecycle/state model | mock (Go tests) | `sim/internal/forss/bms/` |
 | BMS wire envelope v0 | proposed spec + codec mock | `docs/forss/decisions/0005-bms-wire-format.md`, `sim/internal/forss/bms/wire.go` |
+| Bring-up transcript | deterministic command + schema/example | `sim/cmd/forssbms/`, `docs/forss/artifacts/bringup-transcript.schema.json` |
 | Node shell | spec + RTL skeleton + iverilog testbench | `docs/forss/node-shell.md`, `forss/rtl/` |
 | Link wrapper | draft spec + 2-node deterministic sim | `docs/forss/link.md`, `sim/internal/forss/link/` |
 | Reconfiguration scheduler | draft spec + deterministic mock | `docs/forss/reconfiguration-scheduler.md`, `sim/internal/forss/schedule/` |
