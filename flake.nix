@@ -184,6 +184,9 @@ EOF
               echo "=== Running FORSS bring-up smoke ==="
               bash scripts/forss_smoke.sh
 
+              echo "=== Running FORSS gate1 bundle smoke ==="
+              bash scripts/gate1_bundle.sh "$TMPDIR/forss-gate1-bundle"
+
               make verify-fabric
             '';
 
