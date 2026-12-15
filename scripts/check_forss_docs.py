@@ -23,11 +23,13 @@ REQUIRED_FILES = [
     FORSS / "node-shell.md",
     FORSS / "link.md",
     FORSS / "reconfiguration-scheduler.md",
+    FORSS / "implementation-status.md",
     FORSS / "decisions" / "0001-silicon-tiers.md",
     FORSS / "decisions" / "0002-link-budget.md",
     FORSS / "decisions" / "0003-reconfiguration.md",
     FORSS / "decisions" / "0004-bms.md",
     FORSS / "decisions" / "0005-bms-wire-format.md",
+    FORSS / "decisions" / "0006-gate1-board-selection.md",
 ]
 
 FORBIDDEN = [

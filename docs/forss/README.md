@@ -132,6 +132,7 @@ See [decisions/0001-silicon-tiers.md](decisions/0001-silicon-tiers.md).
 - [node-shell.md](node-shell.md) - fixed shell contract, register map, personality boundary.
 - [link.md](link.md) - board-local link wrapper and flit retiming contract.
 - [reconfiguration-scheduler.md](reconfiguration-scheduler.md) - deterministic swap planning contract.
+- [implementation-status.md](implementation-status.md) - repo snapshot of what is implemented vs unbuilt.
 - [decisions/0001-silicon-tiers.md](decisions/0001-silicon-tiers.md) - S/M/L
   contracts and tier invariance.
 - [decisions/0002-link-budget.md](decisions/0002-link-budget.md) - spine sizing
@@ -142,6 +143,8 @@ See [decisions/0001-silicon-tiers.md](decisions/0001-silicon-tiers.md).
   and boot flows.
 - [decisions/0005-bms-wire-format.md](decisions/0005-bms-wire-format.md) -
   v0 wire envelope, TLV payload, and message codes.
+- [decisions/0006-gate1-board-selection.md](decisions/0006-gate1-board-selection.md) -
+  Gate 1 ECP5-85F bring-up board selection and acceptance checklist.
 
 ## Labeling rule
 
