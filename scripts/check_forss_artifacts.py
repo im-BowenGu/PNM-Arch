@@ -65,18 +65,37 @@ def check_schedule(data: dict, errors: list[str]) -> None:
         require(entry.get("cost_label") in {"derived", "target", "projected"}, f"schedule[{i}] cost_label invalid", errors)
 
 
+def check_bringup_transcript(data: dict, errors: list[str]) -> None:
+    for key in ["schema", "label", "status", "steps", "final_node_state"]:
+        require(key in data, f"transcript missing {key}", errors)
+    require(data.get("schema") == "forss.bringup-transcript/v0", "transcript schema mismatch", errors)
+    require(data.get("label") in {"measured", "derived", "target", "projected"}, "transcript label invalid", errors)
+    steps = data.get("steps")
+    require(isinstance(steps, list) and len(steps) > 0, "transcript steps must be non-empty", errors)
+    if isinstance(steps, list):
+        names = [s.get("request") for s in steps]
+        for required in ["HELLO", "IDENTIFY", "BITSTREAM_LOAD", "BITSTREAM_VERIFY", "BITSTREAM_ACTIVATE", "RESET"]:
+            require(required in names, f"transcript missing step {required}", errors)
+        for i, s in enumerate(steps):
+            for key in ["request", "request_id", "response", "code", "node_state"]:
+                require(key in s, f"transcript step[{i}] missing {key}", errors)
+
+
 def main() -> int:
     errors: list[str] = []
     manifest = load(ROOT / "docs/forss/manifests/open-tile-matvec.example.json")
     artifact = load(ROOT / "docs/forss/artifacts/gate1.example.json")
     schedule = load(ROOT / "docs/forss/artifacts/schedule.example.json")
+    transcript = load(ROOT / "docs/forss/artifacts/bringup-transcript.example.json")
     check_manifest(manifest, errors)
     check_artifact(artifact, errors)
     check_schedule(schedule, errors)
+    check_bringup_transcript(transcript, errors)
     # Ensure schemas are valid JSON.
     load(ROOT / "docs/forss/manifests/schema.json")
     load(ROOT / "docs/forss/artifacts/schema.json")
     load(ROOT / "docs/forss/artifacts/schedule.schema.json")
+    load(ROOT / "docs/forss/artifacts/bringup-transcript.schema.json")
     if errors:
         print(f"check_forss_artifacts: {len(errors)} error(s)")
         for e in errors:

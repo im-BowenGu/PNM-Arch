@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pnm-arch.local/forss/bringup-transcript.schema.json",
+  "title": "FORSS BMS bring-up transcript",
+  "type": "object",
+  "required": [
+    "schema",
+    "label",
+    "status",
+    "image_hash_hex",
+    "image_size_bytes",
+    "steps",
+    "final_node_state"
+  ],
+  "properties": {
+    "schema": { "const": "forss.bringup-transcript/v0" },
+    "label": { "enum": ["derived", "target", "projected", "measured"] },
+    "status": { "enum": ["ok", "error"] },
+    "image_hash_hex": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Deterministic mock image hash used by the bring-up sequence."
+    },
+    "image_size_bytes": { "type": "integer", "minimum": 0 },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["step", "request", "request_id", "response", "code", "node_state"],
+        "properties": {
+          "step": { "type": "integer", "minimum": 1 },
+          "request": { "type": "string" },
+          "request_id": { "type": "integer", "minimum": 0 },
+          "response": { "type": "string" },
+          "code": { "type": "string" },
+          "node_state": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "final_node_state": { "type": "string" }
+  },
+  "additionalProperties": false
+}

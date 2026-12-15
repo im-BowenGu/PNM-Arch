@@ -145,6 +145,8 @@ See [decisions/0001-silicon-tiers.md](decisions/0001-silicon-tiers.md).
   v0 wire envelope, TLV payload, and message codes.
 - [decisions/0006-gate1-board-selection.md](decisions/0006-gate1-board-selection.md) -
   Gate 1 ECP5-85F bring-up board selection and acceptance checklist.
+- [decisions/0007-security-attestation.md](decisions/0007-security-attestation.md) -
+  hash/manifest baseline, attestation, and staged signing requirements.
 
 ## Labeling rule
 

@@ -1,0 +1,90 @@
+{
+  "schema": "forss.bringup-transcript/v0",
+  "label": "derived",
+  "status": "ok",
+  "image_hash_hex": "5a000000000000000000000000000000000000000000000000000000000000a5",
+  "image_size_bytes": 4096,
+  "steps": [
+    {
+      "step": 1,
+      "request": "HELLO",
+      "request_id": 1,
+      "response": "HELLO",
+      "code": "OK",
+      "node_state": "MANAGED"
+    },
+    {
+      "step": 2,
+      "request": "IDENTIFY",
+      "request_id": 2,
+      "response": "IDENTIFY",
+      "code": "OK",
+      "node_state": "MANAGED"
+    },
+    {
+      "step": 3,
+      "request": "CAPABILITIES",
+      "request_id": 3,
+      "response": "CAPABILITIES",
+      "code": "OK",
+      "node_state": "MANAGED"
+    },
+    {
+      "step": 4,
+      "request": "BITSTREAM_LOAD",
+      "request_id": 4,
+      "response": "BITSTREAM_LOAD",
+      "code": "OK",
+      "node_state": "MANAGED"
+    },
+    {
+      "step": 5,
+      "request": "BITSTREAM_VERIFY",
+      "request_id": 5,
+      "response": "BITSTREAM_VERIFY",
+      "code": "OK",
+      "node_state": "MANAGED"
+    },
+    {
+      "step": 6,
+      "request": "BITSTREAM_ACTIVATE",
+      "request_id": 6,
+      "response": "BITSTREAM_ACTIVATE",
+      "code": "OK",
+      "node_state": "PROGRAMMED"
+    },
+    {
+      "step": 7,
+      "request": "ROUTE_PROGRAM",
+      "request_id": 7,
+      "response": "ROUTE_PROGRAM",
+      "code": "OK",
+      "node_state": "ROUTED"
+    },
+    {
+      "step": 8,
+      "request": "TELEMETRY_READ",
+      "request_id": 8,
+      "response": "TELEMETRY_READ",
+      "code": "OK",
+      "node_state": "ROUTED"
+    },
+    {
+      "step": 9,
+      "request": "ATTEST",
+      "request_id": 9,
+      "response": "ATTEST",
+      "code": "OK",
+      "node_state": "ROUTED"
+    },
+    {
+      "step": 10,
+      "request": "RESET",
+      "request_id": 10,
+      "response": "RESET",
+      "code": "OK",
+      "node_state": "MANAGED"
+    }
+  ],
+  "final_node_state": "MANAGED"
+}

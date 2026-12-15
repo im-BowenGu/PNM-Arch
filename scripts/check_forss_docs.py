@@ -30,6 +30,7 @@ REQUIRED_FILES = [
     FORSS / "decisions" / "0004-bms.md",
     FORSS / "decisions" / "0005-bms-wire-format.md",
     FORSS / "decisions" / "0006-gate1-board-selection.md",
+    FORSS / "decisions" / "0007-security-attestation.md",
 ]
 
 FORBIDDEN = [
